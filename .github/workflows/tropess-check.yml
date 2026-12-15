@@ -1,0 +1,38 @@
+# Checks the TROPESS ammonia download: lists the days in NASA's archive, downloads one day with the
+# Earthdata token and prints what the file holds. Runs only when started by hand.
+# Needs the repository secret EARTHDATA_TOKEN (a user token from urs.earthdata.nasa.gov, valid 60 days).
+name: Check TROPESS access
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "Day as YYYYMMDD (UTC). Empty means the newest day in the archive."
+        required: false
+permissions:
+  contents: read
+jobs:
+  tropess:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install "netCDF4>=1.7" "numpy>=2.0" "requests>=2.31"
+      - name: Days in the archive
+        run: python -m farmflux.tropess list
+      - name: Download one day
+        env:
+          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
+          DAY: ${{ inputs.day }}
+        run: |
+          case "$DAY" in (*[!0-9]*) echo "day must be digits"; exit 2;; esac
+          python -m farmflux.tropess fetch ${DAY:+--day "$DAY"}
+      - name: What the file holds
+        run: python -m farmflux.tropess describe
+      # NASA's archive cannot be read with a login from every machine. This prints the lower-48
+      # soundings as text, so a machine that can only read this log can still draw and check them.
+      - name: Print the lower-48 soundings to the log
+        run: python -m farmflux.tropess pack
