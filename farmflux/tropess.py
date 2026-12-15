@@ -159,6 +159,11 @@ def _walk(g, prefix=""):
         yield from _walk(sub, f"{prefix}{name}/")
 
 
+def _kind(v) -> str:
+    """Type letter of a netCDF variable; text variables report the Python type ``str`` instead of a dtype."""
+    return getattr(v.dtype, "kind", "U")
+
+
 def describe(path: Path) -> None:
     """Print every variable with its shape, type, units and range, and the global attributes that matter."""
     import netCDF4 as nc
@@ -171,7 +176,7 @@ def describe(path: Path) -> None:
             if len(v) <= 160:
                 print(f"  attribute {k}: {v}")
         for name, v in _walk(d):
-            a = np.ma.filled(v[:].astype("f8"), np.nan) if v.dtype.kind in "fiu" else None
+            a = np.ma.filled(v[:].astype("f8"), np.nan) if _kind(v) in "fiu" else None
             rng = ""
             if a is not None and a.size:
                 a = np.where(a <= -990, np.nan, a)
@@ -193,9 +198,9 @@ def soundings(path: Path, box=BOX) -> dict:
         lon = np.ma.filled(var["longitude"][:].astype("f8"), np.nan)
         keep = (lon >= box[0]) & (lon <= box[1]) & (lat >= box[2]) & (lat <= box[3])
         for name, v in var.items():
-            if v.dtype.kind not in "fiu" or not v.dimensions or v.shape[0] != lat.shape[0]:
+            if _kind(v) not in "fiu" or not v.dimensions or v.shape[0] != lat.shape[0]:
                 continue
-            a = np.ma.filled(v[:], np.nan if v.dtype.kind == "f" else -999)[keep]
+            a = np.ma.filled(v[:], np.nan if _kind(v) == "f" else -999)[keep]
             if a.dtype.kind == "f":
                 a = np.where(a <= -990, np.nan, a)
             out[name] = a
