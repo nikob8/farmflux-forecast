@@ -31,6 +31,7 @@ Or step by step:
 | 3b | `python -m farmflux.icing 2026121412 out/2026121412` | icing by altitude, added to `brief.json` |
 | 3c | `python -m farmflux.chem 2026121412 out/2026121412` | nitrogen species, emissions, smoke, dust and particles, added to `brief.json` |
 | 3d | `python -m farmflux.traj 2026121412 out/2026121412` | forward and backward air paths from model winds, added to `brief.json` |
+| 3e | `python -m farmflux.cams build 2026121412 out/2026121412` | ammonia and NO + NO2 in GEOS-CF and CAMS side by side; left out when no CAMS run is on disk and no key is set |
 | 4a | `node deck/build_deck.js out/2026121412 briefing.pptx` | the weather deck |
 | 4b | `node deck/build_chem_deck.js out/2026121412 chemistry.pptx` | the chemistry deck |
 | 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
@@ -74,7 +75,7 @@ Chemistry and air paths:
 | Ammonia, NO + NO2, HNO3, their columns, emissions, PM2.5 | NASA GEOS-CF version 2, 0.25 degree, read as small subsets from `opendap.nccs.nasa.gov/dods/gmao/geos-cf/v2/fcst/<collection>.latest` | no key; one 5-day forecast a day, labelled 09Z, which reached the server between 16 and 20 UTC on the test day; hourly means, lowest model layer |
 | Smoke, dust, fire power | RRFS (`2dfld` files) and HRRR-Smoke (`wrfsfc` files) on AWS | 8 m above ground; these models carry smoke and dust only, so total PM2.5 comes from GEOS-CF |
 | Air paths | computed in `farmflux/traj.py` from the cached RRFS, HRRR and GFS winds | boundary-layer mean wind where the model has it, else 80 m; no vertical motion or dispersion; **not** HYSPLIT or STILT |
-| CAMS (ECMWF) | Copernicus Atmosphere Data Store | `python -m farmflux.cams check` and `fetch`; needs a personal key in `ADS_API_KEY` (on GitHub: the repository secret of the same name); download works, maps not drawn yet |
+| CAMS (ECMWF) | Copernicus Atmosphere Data Store | 0.4 degree, runs at 00 and 12 UTC out to 120 hours; `farmflux/cams.py` downloads the lower 48 and draws it beside GEOS-CF; needs a personal key in `ADS_API_KEY` (on GitHub: the repository secret of the same name, seen by one download step only) |
 
 HYSPLIT note: NOAA publishes HYSPLIT-format forecast weather files, but the HYSPLIT programs
 refuse forecast data without a registered copy. Registration is with NOAA ARL and is the
@@ -97,13 +98,13 @@ forecaster's to do; the air paths here stand in until then.
 | `farmflux/icing.py` | icing by altitude layer: official forecast for the flight day, RRFS estimate for Days 1 to 3 |
 | `farmflux/chem.py` | GEOS-CF nitrogen species and emissions; RRFS and HRRR smoke, dust, fires |
 | `farmflux/traj.py` | air paths to and from each target box (own integration, tested against a constant wind and a there-and-back run) |
-| `farmflux/cams.py` | CAMS access check and download (needs `ADS_API_KEY`) |
+| `farmflux/cams.py` | CAMS access check, download, the two-model figure and numbers (needs `ADS_API_KEY` to download) |
 | `deck/common.js` | theme, slide layouts and figure helpers shared by both decks |
 | `deck/build_deck.js` | weather slides from `brief.json` |
 | `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
 | `.github/workflows/build-site.yml` | builds on GitHub when started by hand; publishes to Pages once the repository is public; daily schedule is switched off |
-| `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a small sample |
+| `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log |
 
 ## Known limits of this first version
 

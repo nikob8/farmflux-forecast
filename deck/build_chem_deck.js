@@ -2,7 +2,7 @@
 //
 //   node deck/build_chem_deck.js out/2026121412 [deck.pptx]
 //
-// It reads the "chem" and "traj" blocks that farmflux.chem and farmflux.traj add to brief.json.
+// It reads the "chem", "traj" and "cams" blocks that farmflux.chem, farmflux.traj and farmflux.cams add to brief.json.
 // Tables are native PowerPoint tables, so a number or a tint can be changed by hand.
 const fs = require("fs");
 const path = require("path");
@@ -46,6 +46,8 @@ const F = (dom, id) => dom.figures.find((f) => f.id === id);
 const chemDay = (dom, day) => ((brief.chem.domains[dom.key] || {}).days || {})[String(day)] || {};
 const trajDay = (dom, day) => (((brief.traj || {}).domains || {})[dom.key] || { days: {} }).days[String(day)];
 const nitro = (dom, day) => chemDay(dom, day).nitrogen || {};
+const cams = brief.cams && brief.cams.status === "ok" ? brief.cams : null;
+const camsDay = (dom, day) => (cams && ((cams.domains[dom.key] || {}).days || {})[String(day)]) || null;
 
 // the chemistry counterpart of the stoplight table: tinted numbers, darker is more
 function outlookSlide(sec, dom, title) {
@@ -104,6 +106,22 @@ const sides = {
     s.addText("Box means in ng per m² per s. These are the emissions GEOS-CF applies: an inventory with a seasonal cycle for ammonia and a soil model for NO. They are not measurements. The soil state is the S column of the weather table, from RRFS.",
       { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.0, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Emission notes" });
   },
+  // GEOS-CF beside CAMS, one small table per species
+  cams: (dom, day) => (s, pos) => {
+    const rec = camsDay(dom, day);
+    if (!rec) return;
+    const x = pos.x + pos.w + 0.35, w = W - MX - x, cw = (w - 0.62) / 2;
+    const small = (t, al) => { const c = headCell(t, al); c.options.fontSize = 10; return c; };
+    let y = 1.25;
+    for (const [kind, name, head] of [["nh3", "nh3", "NH3, ppb"], ["nox", "nox", "NOx, ppb"]]) {
+      const body = [[small(head, "left"), small("GEOS-CF"), small("CAMS")]];
+      for (const t of dom.targets) body.push([keyCell(t), tintCell(kind, ((rec.geoscf || {})[t.key] || {})[name]), tintCell(kind, (rec.cams[t.key] || {})[name])]);
+      s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.targets.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Two models: ${head}` });
+      y += 0.42 + dom.targets.length * 0.3 + 0.16;
+    }
+    if (y + 0.75 <= 6.9) s.addText(`Box means near the surface for ${rec.time.replace(/^\w+ \d+ \w+, /, "")}. Where the models differ, treat the amount as uncertain.`,
+      { x, y, w, h: 0.75, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Two-model key" });
+  },
   traj: (dom, day) => (s, pos) => {
     const td = trajDay(dom, day);
     if (!td) return;
@@ -125,6 +143,19 @@ function nitrogenTitle(dom, day, lead) {
   const top = ranked.filter((t) => n[t.key].nh3 >= n[ranked[0].key].nh3 - 0.15).slice(0, 2);
   const where = list(top.map((t) => t.key)), v = f1(n[ranked[0].key].nh3);
   return fitTitle(`${lead}: ammonia is highest over ${where} (${v} ppb)`, `${lead}: ammonia peaks over ${where} (${v} ppb)`, `${lead}: ammonia peaks over ${where}`);
+}
+// how the two models compare on ammonia over the targets: the middle of the CAMS to GEOS-CF ratios
+function camsTitle(dom, day, lead) {
+  const rec = camsDay(dom, day);
+  const r = !rec || !rec.geoscf ? [] : dom.targets.map((t) => [(rec.cams[t.key] || {}).nh3, (rec.geoscf[t.key] || {}).nh3])
+    .filter(([c, g]) => c != null && g > 0).map(([c, g]) => c / g).sort((x, y) => x - y);
+  if (!r.length) return fitTitle(`${lead}: ammonia and NOx in two models`, `${lead}: two models`);
+  const mid = r.length % 2 ? r[(r.length - 1) / 2] : (r[r.length / 2 - 1] + r[r.length / 2]) / 2;
+  if (mid >= 2) return fitTitle(`${lead}: CAMS has ${mid.toFixed(1)}× the ammonia of GEOS-CF`, `${lead}: CAMS has ${mid.toFixed(1)}× GEOS-CF's ammonia`, `${lead}: CAMS has far more ammonia`);
+  if (mid > 1.25) return fitTitle(`${lead}: CAMS has more ammonia than GEOS-CF`, `${lead}: CAMS has more ammonia`);
+  if (mid < 0.5) return fitTitle(`${lead}: CAMS has under half GEOS-CF's ammonia`, `${lead}: CAMS has far less ammonia`);
+  if (mid < 0.8) return fitTitle(`${lead}: CAMS has less ammonia than GEOS-CF`, `${lead}: CAMS has less ammonia`);
+  return fitTitle(`${lead}: the two models agree on ammonia`, `${lead}: models agree on ammonia`);
 }
 function particleTitle(dom, day, lead) {
   const a = chemDay(dom, day).aerosol || {};
@@ -150,7 +181,7 @@ function particleTitle(dom, day, lead) {
   s.addText("FarmFlux chemistry outlook", { placeholder: "title" });
   s.addText([{ text: briefLabel, options: { breakLine: true } }, { text: "Nitrogen species, smoke and dust, and where the air goes" }], { placeholder: "body" });
   s.addText([{ text: "Automated draft. Forecaster review required.", options: { bold: true, breakLine: true } },
-    { text: `NASA GEOS-CF${cf ? ` ${cf.run}` : ""}   ·   RRFS and HRRR-Smoke ${brief.cycle_label.split(" ")[0]}   ·   air paths from model winds` }],
+    { text: `NASA GEOS-CF${cf ? ` ${cf.run}` : ""}${cams ? `   ·   ECMWF CAMS ${cams.run}` : ""}   ·   RRFS and HRRR-Smoke ${brief.cycle_label.split(" ")[0]}   ·   air paths from model winds` }],
     { x: 0.7, y: 5.3, w: 6.9, h: 1.5, fontSize: 12, color: C.background2, valign: "bottom", margin: 0, isTextBox: true, objectName: "Runs used" });
   const n1 = F(mw, "nitrogen_d1");
   if (n1) {
@@ -159,13 +190,14 @@ function particleTitle(dom, day, lead) {
     const buf = await sharp(file).extract({ left: 0, top: 0, width: pw, height: hh }).png({ palette: true }).toBuffer();
     const h = 5.9, w = h * pw / hh;
     s.addImage({ data: "image/png;base64," + buf.toString("base64"), x: W - 0.7 - w, y: 0.6, w, h, altText: "Day 1 ammonia near the surface", objectName: "Cover map" });
-    s.addText(`Day 1 ammonia near the surface, ${chemDay(mw, 1).nitrogen_time || ""}`, { x: W - 0.7 - w, y: 6.58, w, h: 0.35, fontSize: 12, color: C.background2, align: "left", margin: 0, isTextBox: true, objectName: "Cover map caption" });
+    s.addText(`Day 1 ammonia near the surface, ${chemDay(mw, 1).nitrogen_time || ""}`, { x: W - 0.7 - w, y: 6.58, w, h: 0.35, fontSize: 11, color: C.background2, align: "left", margin: 0, isTextBox: true, objectName: "Cover map caption" });
   }
   outlookSlide("Bottom line", mw);
 
   // Day 1 in full
   const fig = (dom, id, day) => F(dom, `${id}_d${day}`);
   if (fig(mw, "nitrogen", 1)) await figureSlide("Day 1", fig(mw, "nitrogen", 1), { title: nitrogenTitle(mw, 1, "Day 1"), side: sides.nitrogen(mw, 1), caption: "" });
+  if (fig(mw, "cams", 1)) await figureSlide("Day 1", fig(mw, "cams", 1), { title: camsTitle(mw, 1, "Day 1"), side: sides.cams(mw, 1), caption: "", figW: 9.7 });
   if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: the emissions behind the forecast", side: sides.emission(mw, 1), caption: "", figW: 6.9 });
   if (fig(mw, "traj", 1)) await figureSlide("Day 1", fig(mw, "traj", 1), { title: "Day 1: where the air comes from and goes", side: sides.traj(mw, 1), caption: "", figW: 7.2 });
   if (fig(mw, "particles", 1)) await figureSlide("Day 1", fig(mw, "particles", 1), { title: particleTitle(mw, 1, "Day 1"), side: sides.particles(mw, 1), caption: "" });
@@ -180,6 +212,7 @@ function particleTitle(dom, day, lead) {
   if (ca && chemDay(ca, 1).nitrogen) {
     outlookSlide("California", ca, null);
     if (fig(ca, "nitrogen", 1)) await figureSlide("California", fig(ca, "nitrogen", 1), { title: nitrogenTitle(ca, 1, "California Day 1"), side: sides.nitrogen(ca, 1), caption: "" });
+    if (fig(ca, "cams", 1)) await figureSlide("California", fig(ca, "cams", 1), { title: camsTitle(ca, 1, "California"), side: sides.cams(ca, 1), caption: "", figW: 9.7 });
     if (fig(ca, "traj", 1)) await figureSlide("California", fig(ca, "traj", 1), { title: "California Day 1: where the air travels", side: sides.traj(ca, 1), caption: "", figW: 7.2 });
     if (fig(ca, "particles", 1)) await figureSlide("California", fig(ca, "particles", 1), { title: particleTitle(ca, 1, "California Day 1"), side: sides.particles(ca, 1), caption: "" });
   }
@@ -196,12 +229,14 @@ function particleTitle(dom, day, lead) {
   };
   card(MX, "Sources", [
     `Nitrogen species and emissions: NASA GEOS-CF version 2 at 0.25 degree, one 5-day forecast a day${cf ? ` (this deck uses the ${cf.run} run)` : ""}.`,
+    ...(cams ? [`Second opinion on ammonia and NOx: ECMWF CAMS at 0.4 degree, ${cams.run} run.`] : []),
     "Smoke, dust and fires: NOAA RRFS and HRRR-Smoke at 3 km, the same runs as the weather briefing.",
     "Fine particles from all sources: GEOS-CF, because the NOAA 3 km models carry smoke and dust only.",
     "Air paths: computed by this project's own code from RRFS, HRRR and GFS winds.",
   ]);
   card(MX + colw + 0.5, "Limits and next steps", [
-    "One chemistry model so far. ECMWF CAMS is connected and will be added as a second opinion.",
+    cams ? "Two chemistry models, neither checked against measurements here. Where they differ, treat the amount as uncertain."
+      : "One chemistry model in this deck. ECMWF CAMS is added when the build has the Atmosphere Data Store key.",
     "Model ammonia follows an emission inventory with a seasonal cycle. It will not know about a field fertilized yesterday.",
     "Air paths follow one wind level, with no vertical motion or spreading. They are a first look, not a HYSPLIT or STILT run.",
     "There are no good-day thresholds for chemistry yet. The tints only rank the targets.",

@@ -263,7 +263,7 @@ function maps() {
     figure(fig(id)))];
 }
 // ---- chemistry: nitrogen species, emissions, smoke and dust, air paths
-const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "emission", name: "Emissions in the model" },
+const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: "Two models" }, { id: "emission", name: "Emissions in the model" },
   { id: "particles", name: "Smoke, dust and particles" }, { id: "traj", name: "Air paths" }];
 // one hue per species, light to dark; the darkest step carries white text
 const TINT = { nh3: [[1, "#eef5dc"], [2, "#cfe6a8"], [3, "#9ccb74"], [5, "#5fa650"], [Infinity, "#237039"]],
@@ -310,13 +310,18 @@ function chemistry() {
     const has = (n) => !!fig(`${p.id}_d${n}`);
     const day = has(st.cday) ? st.cday : d.days.find((x) => has(x.day)).day;
     st.cprod = p.id; st.cday = day;
-    const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day];
+    const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day], cm = B.cams && B.cams.status === "ok" && B.cams.domains[d.key];
     const row = (t, cells) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...cells.map((c) => el("td", {}, c)));
     let head = [], rows = [], sub = "";
     if (p.id === "nitrogen" && cd.nitrogen) {
       head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
       rows = d.targets.map((t) => { const r = cd.nitrogen[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
       sub = `Box mean, with the highest grid value in brackets, for ${cd.nitrogen_time} and the hour after. Columns are in 10¹⁵ molecules per cm².`;
+    } else if (p.id === "cams" && cm && cm.days[day]) {
+      const rec = cm.days[day], pair = (t, k, kind) => [(rec.geoscf || {})[t.key], rec.cams[t.key]].map((r) => el("td", { class: "v", style: tint(kind, r && r[k]) }, r && r[k] != null ? f1(r[k]) : "–"));
+      head = ["Target box", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS"];
+      rows = d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(t, "nh3", "nh3"), ...pair(t, "nox", "nox"), ...pair(t, "nh3_col", "col")));
+      sub = `Box means for ${rec.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment. Columns are in 10¹⁵ molecules per cm²: troposphere for GEOS-CF, whole atmosphere for CAMS, which for ammonia is nearly the same. The lowest level of CAMS sits nearer the ground than that of GEOS-CF, which alone can make CAMS read higher close to sources. Where the two models differ, treat the amount as uncertain.`;
     } else if (p.id === "emission" && cd.nitrogen) {
       head = ["Target box", "NH3 from agriculture, ng/m²/s", "NO from soils, ng/m²/s", "Soil state in the draft table"];
       rows = d.targets.map((t) => { const r = cd.nitrogen[t.key], c = (d.table[t.key] || {})[String(day)]; return row(t, [mm(r, "e_nh3"), mm(r, "e_no"), c && c.S.label ? c.S.label : "–"]); });
@@ -346,7 +351,9 @@ function chemistry() {
       [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
        ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
-       ["ECMWF CAMS", "Connected: the download works in the GitHub build with the project's Atmosphere Data Store key. Its maps are the next addition, as a second opinion beside GEOS-CF."]]
+       ["ECMWF CAMS", B.cams && B.cams.status === "ok"
+         ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`
+         : "Not in this build. CAMS needs the project's Atmosphere Data Store key, which only the GitHub build holds."]]
         .map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b)))))));
   return out;
 }
