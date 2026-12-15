@@ -19,6 +19,8 @@ OUT="out/${CYCLE}"
 "$PY" -m farmflux.traj "$CYCLE" "$OUT" || echo "air path step failed, continuing"
 # 3d. CAMS beside GEOS-CF. Uses a run already in data/cams, or downloads it when ADS_API_KEY is set; otherwise left out.
 "$PY" -m farmflux.cams build "$CYCLE" "$OUT" || echo "CAMS step failed, continuing"
+# 3e. satellite check: TEMPO and TROPOMI NO2 and formaldehyde beside GEOS-CF (and CAMS when its columns are in data/satcheck)
+"$PY" -m farmflux.satcheck build "$OUT" ${AT:+--at "$AT"} || echo "satellite check failed, continuing"
 node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"   # 4. slides
 node deck/build_chem_deck.js "$OUT" "${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx" || echo "chemistry deck failed, continuing"
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/

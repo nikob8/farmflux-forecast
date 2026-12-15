@@ -48,7 +48,10 @@ jobs:
       - name: Download CAMS
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
-        run: python -m farmflux.cams fetch-cycle "$CYCLE" || echo "CAMS download failed, continuing"
+        run: |
+          python -m farmflux.cams fetch-cycle "$CYCLE" || echo "CAMS download failed, continuing"
+          # the few CAMS fields the satellite check compares with TEMPO and TROPOMI
+          python -m farmflux.satcheck fetch-cams || echo "CAMS download for the satellite check failed, continuing"
       - name: Build the briefing
         run: ./run_briefing.sh "$CYCLE"
       - name: Add the decks to the site

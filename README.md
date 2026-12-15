@@ -35,6 +35,7 @@ Or step by step:
 | 3c | `python -m farmflux.chem 2026121412 out/2026121412` | nitrogen species, emissions, smoke, dust and particles, added to `brief.json` |
 | 3d | `python -m farmflux.traj 2026121412 out/2026121412` | forward and backward air paths from model winds, added to `brief.json` |
 | 3e | `python -m farmflux.cams build 2026121412 out/2026121412` | ammonia and NO + NO2 in GEOS-CF and CAMS side by side; left out when no CAMS run is on disk and no key is set |
+| 3f | `python -m farmflux.satcheck build out/2026121412` | satellite check: NO2 and formaldehyde columns from TEMPO and TROPOMI beside GEOS-CF and CAMS for the newest complete satellite day (`--day YYYYMMDD` picks another) |
 | 4a | `node deck/build_deck.js out/2026121412 briefing.pptx` | the weather deck |
 | 4b | `node deck/build_chem_deck.js out/2026121412 chemistry.pptx` | the chemistry deck |
 | 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
@@ -79,6 +80,9 @@ Chemistry and air paths:
 | Smoke, dust, fire power | RRFS (`2dfld` files) and HRRR-Smoke (`wrfsfc` files) on AWS | 8 m above ground; these models carry smoke and dust only, so total PM2.5 comes from GEOS-CF |
 | Air paths | computed in `farmflux/traj.py` from the cached RRFS, HRRR and GFS winds | boundary-layer mean wind where the model has it, else 80 m; no vertical motion or dispersion; **not** HYSPLIT or STILT |
 | CAMS (ECMWF) | Copernicus Atmosphere Data Store | 0.4 degree, runs at 00 and 12 UTC out to 120 hours; `farmflux/cams.py` downloads the lower 48 and draws it beside GEOS-CF; needs a personal key in `ADS_API_KEY` (on GitHub: the repository secret of the same name, seen by one download step only) |
+| TEMPO NO2 and formaldehyde (satellite check) | NASA Earthdata GIS image services, `gis.earthdata.nasa.gov/portal/rest/services/<collection>/<name>/ImageServer` | no login; near-real-time level 3 at 0.02 degree, read as numbers with `exportImage` and a `sliceId` per hourly scan; the service keeps about two days; NASA has already removed poor retrievals; provisional |
+| TROPOMI NO2 and formaldehyde (satellite check) | Sentinel-5P open data on AWS, bucket `meeo-s5p` (eu-central-1), `COGT/NRTI/<product>/YYYY/MM/DD/` | no login; near-real-time level 2 as GeoTIFF at 0.035 degree, one value file and one quality file per 5-minute granule; kept when quality is above 0.75 (NO2) or 0.5 (formaldehyde); files follow the pass by about three hours |
+| GEOS-CF and CAMS columns (satellite check) | GEOS-CF `xgc` collection (`fcst/...latest`, or `ana/...` for hours before the newest forecast); CAMS from the Atmosphere Data Store | GEOS-CF tropospheric columns, hourly mean; CAMS formaldehyde is the total column and its NO2 column is summed in `farmflux/satcheck.py` from pressure levels between the surface and 200 hPa, since CAMS offers no tropospheric NO2 column |
 
 HYSPLIT note: NOAA publishes HYSPLIT-format forecast weather files, but the HYSPLIT programs
 refuse forecast data without a registered copy. Registration is with NOAA ARL and is the
@@ -98,6 +102,8 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - Station reports: Iowa Environmental Mesonet, Iowa State University.
 - ECMWF: figures marked IFS or AIFS are modified from ECMWF open-data products, © European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0.
 - CAMS: figures marked CAMS contain modified Copernicus Atmosphere Monitoring Service information. Neither the European Commission nor ECMWF is responsible for any use that may be made of it.
+- TEMPO: NASA and the Smithsonian Astrophysical Observatory, from the Atmospheric Science Data Center through NASA Earthdata GIS services.
+- TROPOMI: figures marked TROPOMI contain modified Copernicus Sentinel data.
 - Coastlines and borders: Natural Earth.
 
 ## Code map
@@ -118,12 +124,13 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `farmflux/chem.py` | GEOS-CF nitrogen species and emissions; RRFS and HRRR smoke, dust, fires |
 | `farmflux/traj.py` | air paths to and from each target box (own integration, tested against a constant wind and a there-and-back run) |
 | `farmflux/cams.py` | CAMS access check, download, the two-model figure and numbers (needs `ADS_API_KEY` to download) |
+| `farmflux/satcheck.py` | satellite check: reads TEMPO, TROPOMI, GEOS-CF and CAMS columns for one day, draws them side by side and writes box means (the CAMS part needs `ADS_API_KEY`) |
 | `deck/common.js` | theme, slide layouts and figure helpers shared by both decks |
 | `deck/build_deck.js` | weather slides from `brief.json` |
 | `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
 | `.github/workflows/build-site.yml` | builds on GitHub when started by hand, and once when the repository is made public; publishes to Pages; daily schedule is switched off |
-| `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log |
+| `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log; given a satellite-check day instead, it downloads only the few fields that check uses |
 
 ## Known limits of this first version
 
@@ -138,4 +145,5 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - No automated tests yet. Figures use the Inter font when installed, otherwise DejaVu Sans.
 - Chemistry has no good-day thresholds: the tints only rank the targets. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
 - Air paths start at the centre of each box and follow a single wind level. They are a first look at transport, not a footprint.
+- The satellite check uses the satellite columns as delivered and applies no averaging kernels to the models, so it shows patterns and rough amounts, not a validation. A satellite mean covers only the part of a box the satellite measured. TROPOMI NO2 can come out negative at low sun over snow. Where a region is seen by two TROPOMI passes about 100 minutes apart, the pass that covers more of it comes first and sets the hour the models are shown for.
 - The ECMWF open-data bucket sometimes refuses requests (HTTP 503). The build then skips those hours and says so, and the 12Z ECMWF run is not out until about 19:45 UTC, so an earlier build uses the newest run that is.

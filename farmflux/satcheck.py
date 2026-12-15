@@ -63,7 +63,7 @@ MOL_M2 = 6.02214076e4                            # mol per m2 to 10^15 molecules
 CF = "https://opendap.nccs.nasa.gov/dods/gmao/geos-cf/v2/{kind}/xgc_tavg_1hr_glo_L1440x721_slv{tail}"
 CF_NAMES = {"no2": "tropcol_no2", "hcho": "tropcol_hcho"}
 
-CAMS_SINGLE = ["total_column_formaldehyde", "surface_pressure"]
+CAMS_SINGLE = ["total_column_formaldehyde", "surface_pressure", "total_column_nitrogen_dioxide"]
 CAMS_LEVELS = ["1000", "950", "925", "900", "850", "800", "700", "600", "500", "400", "300", "250", "200"]
 CAMS_LEADS = ["15", "18", "21", "24"]
 CAMS_FILE = "cams_columns.npz"
@@ -435,6 +435,13 @@ def cams_columns(folder: Path) -> dict | None:
             lev = plev["levels"] * (100.0 if plev["levels"].max() < 2000 else 1.0)
             out["no2"] = no2_column(q, lev, qs.reshape(sp.shape), sp).astype("f4")
             out["top_hpa"] = np.array(lev.min() / 100.0)
+            # A check on the sum: CAMS's own whole-atmosphere column minus this one is what lies above
+            # the top level. That is the stratosphere, so it should be a few units, smooth and never negative.
+            whole = _pick(single, "total column nitrogen dioxide", "tcno2")
+            if whole is not None:
+                above = whole * AVOGADRO / M_NO2 / 1e4 / 1e15 - out["no2"]
+                print(f"NO2 above {lev.min() / 100:.0f} hPa (whole column minus the sum): median {np.nanmedian(above):.2f}, "
+                      f"lowest {np.nanmin(above):.2f}, highest {np.nanmax(above):.2f} x 1e15 molecules per cm2")
         else:
             print("satcheck: CAMS level files do not match the surface file, so no NO2 column")
     np.savez_compressed(folder / CAMS_FILE, **out)

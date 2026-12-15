@@ -132,7 +132,7 @@ footer p { margin: 0 0 6px; max-width: 110ch; }
 </header>
 <div class="wrap">
 <main id="main"><p class="sub">Loading forecast data.</p></main>
-<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it.</p></footer>
+<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it. TEMPO data: NASA and the Smithsonian Astrophysical Observatory, from the Atmospheric Science Data Center through NASA Earthdata GIS services. TROPOMI: contains modified Copernicus Sentinel data <span class="yr"></span>.</p></footer>
 </div>
 <script>
 "use strict";
@@ -160,9 +160,9 @@ const PRODUCTS = [
   { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1 };
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2" };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
 const view = () => (["overview", "now", "maps", "chemistry", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
@@ -270,14 +270,47 @@ const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: 
 // one hue per species, light to dark; the darkest step carries white text
 const TINT = { nh3: [[1, "#eef5dc"], [2, "#cfe6a8"], [3, "#9ccb74"], [5, "#5fa650"], [Infinity, "#237039"]],
   nox: [[0.5, "#fbeee0"], [1, "#f6d5ae"], [2, "#eeb074"], [4, "#e0823c"], [Infinity, "#a8451d"]],
-  col: [[2, "#eef5dc"], [4, "#cfe6a8"], [6, "#9ccb74"], [8, "#5fa650"], [Infinity, "#237039"]] };
+  col: [[2, "#eef5dc"], [4, "#cfe6a8"], [6, "#9ccb74"], [8, "#5fa650"], [Infinity, "#237039"]],
+  no2: [[1, "#fbeee0"], [2, "#f6d5ae"], [3, "#eeb074"], [5, "#e0823c"], [Infinity, "#a8451d"]],
+  hcho: [[2, "#e4f2f1"], [4, "#c0e1de"], [6, "#8ecac6"], [8, "#4fa7a6"], [Infinity, "#1c6f78"]] };
 const tint = (kind, v) => { if (v == null) return null; const i = TINT[kind].findIndex(([lim]) => v < lim); return `background:${TINT[kind][i][1]};color:${i === 4 ? "#fff" : "#1c2430"}`; };
 const mm = (r, k, f = f1) => (r && r[k] != null ? `${f(r[k])} (${f(r[k + "_max"])})` : "–");
 const pathText = (x, back) => (!x ? "–" : x.dir === "calm" ? `nearly calm, ${x.km} km in ${x.hours} h` :
   `${back ? "from the" : "toward the"} ${x.dir}, ${x.km} km in ${x.hours} h` + (x.left_map ? " (leaves the map)" : ""));
+// ---- satellite check: what TEMPO and TROPOMI saw beside what the two models had
+const SATK = [{ id: "no2", name: "NO2" }, { id: "hcho", name: "Formaldehyde" }];
+function satCard(d) {
+  const sc = B.satcheck, rec = sc && sc.domains[d.key];
+  const kinds = rec && rec.kinds ? SATK.filter((k) => fig(`sat_${k.id}`) && rec.kinds[k.id]) : [];
+  if (!kinds.length) return null;
+  const k = kinds.find((x) => x.id === st.sat) || kinds[0], r = rec.kinds[k.id];
+  const shown = (v, cover) => v != null && cover != null && cover >= sc.min_cover;
+  const num = (v) => (Math.abs(v) < 0.05 ? "0.0" : v.toFixed(1).replace("-", "−"));
+  const val = (v, ok) => el("td", { class: "v", style: ok && v >= 0.05 ? tint(k.id, v) : null }, ok ? num(v) : "–");
+  const seen = (cover) => el("td", {}, cover == null ? "–" : r0(cover) + "%");
+  const rows = d.targets.map((t) => { const x = r.targets[t.key] || {};
+    return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), val(x.tempo, shown(x.tempo, x.tempo_cover)), seen(x.tempo_cover),
+      val(x.tropomi, shown(x.tropomi, x.tropomi_cover)), seen(x.tropomi_cover), val(x.geoscf, x.geoscf != null), val(x.cams, x.cams != null)); });
+  const when = [rec.passes && rec.passes.length ? `TROPOMI passed over this region near ${rec.passes.join(" and ")}.` : "TROPOMI has no usable pass over this region for that day.",
+    r.tempo_scan ? `TEMPO is its hourly scan that began at ${r.tempo_scan}.` : "TEMPO has no scan for that time.",
+    rec.geoscf ? `GEOS-CF is the mean of the hour from ${rec.geoscf.hour}, from ${rec.geoscf.source === "forecast" ? `the ${rec.geoscf.run} forecast` : "NASA's analysis"}.` : "GEOS-CF could not be read.",
+    rec.cams ? `CAMS is the ${rec.cams.run} forecast at the time of the pass.` : "CAMS is not in this build."].join(" ");
+  const how = k.id === "no2"
+    ? `CAMS has no tropospheric NO2 column, so one is summed here from the surface to ${rec.cams && rec.cams.top_hpa ? r0(rec.cams.top_hpa) : 200} hPa.`
+    : "TEMPO and CAMS give the whole column and TROPOMI and GEOS-CF the tropospheric one, which for formaldehyde is nearly the same. Where the column is low, as in winter, one satellite pass is mostly noise at this cell size, and the box means are the useful part.";
+  return el("section", { class: "card" },
+    el("h2", {}, `Satellite check for ${sc.label}`),
+    el("p", { class: "sub" }, "What two satellites measured on the newest day that is complete in both, beside what the two models had for the same hour. It shows how far to trust the model maps above."),
+    el("div", { class: "row" }, seg(kinds, k.id, (v) => { st.sat = v; save(); render(); }, "Gas")),
+    figure(fig(`sat_${k.id}`)),
+    el("p", { class: "sub" }, when),
+    el("div", { class: "scroll" }, el("table", { class: "plain" },
+      el("thead", {}, el("tr", {}, ["Target box", "TEMPO", "Box seen", "TROPOMI", "Box seen", "GEOS-CF", "CAMS"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
+    el("p", { class: "sub" }, `Box means in 10¹⁵ molecules per cm². A satellite mean is shown when the satellite measured at least ${r0(sc.min_cover)}% of the box; the model means cover the whole box, so compare with care where a box is partly cloudy. ${how} The satellite columns are used as delivered and no averaging kernels are applied to the models, so differences of a few tens of percent are within what this simple check can resolve. Negative satellite values are noise or bias, most common at low sun and over snow, and are kept so the means are not skewed. TEMPO's near-real-time data are provisional.`));
+}
 function chemistry() {
   const d = dom(), ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
-  if (!ch && !tj) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
+  if (!ch && !tj && !(B.satcheck && B.satcheck.domains[d.key])) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
     el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
   const out = [], cf = B.chem && B.chem.geoscf;
   const ndays = d.days.filter((x) => ch && ch.days[x.day] && ch.days[x.day].nitrogen);
@@ -348,11 +381,14 @@ function chemistry() {
       sub ? el("p", { class: "sub" }, sub) : null,
       rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null));
   }
+  const sat = satCard(d);
+  if (sat) out.push(sat);
   out.push(el("section", { class: "card" }, el("h2", {}, "Where the chemistry comes from"),
     el("table", { class: "plain" }, el("tbody", {},
       [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
        ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
+       ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday."],
        ["ECMWF CAMS", B.cams && B.cams.status === "ok"
          ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`
          : "Not in this build. CAMS needs the project's Atmosphere Data Store key, which only the GitHub build holds."]]
