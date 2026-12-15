@@ -296,7 +296,8 @@ function satCard(d) {
     rec.geoscf ? `GEOS-CF is the mean of the hour from ${rec.geoscf.hour}, from ${rec.geoscf.source === "forecast" ? `the ${rec.geoscf.run} forecast` : "NASA's analysis"}.` : "GEOS-CF could not be read.",
     rec.cams ? `CAMS is the ${rec.cams.run} forecast at the time of the pass.` : "CAMS is not in this build."].join(" ");
   const how = k.id === "no2"
-    ? `CAMS has no tropospheric NO2 column, so one is summed here from the surface to ${rec.cams && rec.cams.top_hpa ? r0(rec.cams.top_hpa) : 200} hPa.`
+    ? (rec.cams && rec.cams.no2_how === "sum" ? `CAMS has no tropospheric NO2 column, so one is summed here from the surface to ${r0(rec.cams.top_hpa || 200)} hPa.`
+      : `CAMS has no tropospheric NO2 column, so its whole-atmosphere column is used with the part above ${rec.cams && rec.cams.top_hpa ? r0(rec.cams.top_hpa) : 200} hPa taken off.`)
     : "TEMPO and CAMS give the whole column and TROPOMI and GEOS-CF the tropospheric one, which for formaldehyde is nearly the same. Where the column is low, as in winter, one satellite pass is mostly noise at this cell size, and the box means are the useful part.";
   return el("section", { class: "card" },
     el("h2", {}, `Satellite check for ${sc.label}`),

@@ -19,8 +19,9 @@ for the early-afternoon TROPOMI pass of one day:
   when the quality value is above 0.75 for NO2 and above 0.5 for formaldehyde.
 * GEOS-CF (NASA): tropospheric columns, the mean of the hour that holds the pass. From the newest
   forecast when it covers that hour, otherwise from the analysis series.
-* CAMS (ECMWF): formaldehyde as the total column. CAMS has no tropospheric NO2 column, so one is
-  summed here from NO2 on pressure levels between the surface and 200 hPa. Needs the ADS key.
+* CAMS (ECMWF): formaldehyde as the total column. CAMS has no tropospheric NO2 column, so its
+  whole-atmosphere column is used with the part above 200 hPa taken off; that part comes from
+  CAMS's own NO2 on pressure levels (see ``cams_columns``). Needs the ADS key.
 
 The satellite columns are used as delivered: no averaging kernels are applied to the models.
 """
@@ -414,6 +415,14 @@ def no2_column(q_levels, levels_pa, q_surface, p_surface):
     return mass * AVOGADRO / M_NO2 / 1e4 / 1e15
 
 
+def wide_median(a, half_y: int, half_x: int):
+    """Running median of (time, lat, lon) over a window that is wide in longitude."""
+    from numpy.lib.stride_tricks import sliding_window_view
+
+    p = np.pad(a, ((0, 0), (half_y, half_y), (half_x, half_x)), mode="edge")
+    return np.nanmedian(sliding_window_view(p, (2 * half_y + 1, 2 * half_x + 1), axis=(1, 2)), axis=(-2, -1))
+
+
 def cams_columns(folder: Path) -> dict | None:
     """Work out the two columns from the raw CAMS files in ``folder`` and save them as one small file."""
     files = {tag: sorted(folder.glob(f"cams_{tag}_*.nc")) for tag in ("single", "plev", "mlev")}
@@ -433,15 +442,27 @@ def cams_columns(folder: Path) -> dict | None:
         same = q is not None and qs is not None and q.shape[0] == sp.shape[0] and q.shape[-2:] == sp.shape[-2:]
         if same and plev["levels"] is not None:
             lev = plev["levels"] * (100.0 if plev["levels"].max() < 2000 else 1.0)
-            out["no2"] = no2_column(q, lev, qs.reshape(sp.shape), sp).astype("f4")
+            summed = no2_column(q, lev, qs.reshape(sp.shape), sp)
             out["top_hpa"] = np.array(lev.min() / 100.0)
-            # A check on the sum: CAMS's own whole-atmosphere column minus this one is what lies above
-            # the top level. That is the stratosphere, so it should be a few units, smooth and never negative.
+            # The sum is exact only as far as 13 levels follow the profile: where the lowest few hundred
+            # metres are very polluted it can be off by a fifth. CAMS's own whole-atmosphere column has no
+            # such error. Their difference is what lies above the top level, the stratosphere, which is
+            # smooth; so take its running median over 20 degrees of longitude, where clean cells outnumber
+            # polluted ones, and subtract that from the whole column.
             whole = _pick(single, "total column nitrogen dioxide", "tcno2")
             if whole is not None:
-                above = whole * AVOGADRO / M_NO2 / 1e4 / 1e15 - out["no2"]
-                print(f"NO2 above {lev.min() / 100:.0f} hPa (whole column minus the sum): median {np.nanmedian(above):.2f}, "
-                      f"lowest {np.nanmin(above):.2f}, highest {np.nanmax(above):.2f} x 1e15 molecules per cm2")
+                whole = whole * AVOGADRO / M_NO2 / 1e4 / 1e15
+                step = float(abs(out["lon"][1] - out["lon"][0]))
+                above = wide_median(whole - summed, max(1, int(round(1.2 / step))), max(2, int(round(10.0 / step))))
+                out["no2"], out["no2_how"] = (whole - above).astype("f4"), np.array("whole")
+                d = out["no2"] - summed
+                print(f"NO2 above {lev.min() / 100:.0f} hPa: raw difference median {np.nanmedian(whole - summed):.2f} "
+                      f"(lowest {np.nanmin(whole - summed):.2f}, highest {np.nanmax(whole - summed):.2f}); "
+                      f"smoothed {np.nanmin(above):.2f} to {np.nanmax(above):.2f} x 1e15 molecules per cm2")
+                print("whole column minus that part, against the plain sum: percentiles 1, 10, 50, 90, 99 of the "
+                      "difference " + ", ".join(f"{v:.2f}" for v in np.nanpercentile(d, [1, 10, 50, 90, 99])))
+            else:
+                out["no2"], out["no2_how"] = summed.astype("f4"), np.array("sum")
         else:
             print("satcheck: CAMS level files do not match the surface file, so no NO2 column")
     np.savez_compressed(folder / CAMS_FILE, **out)
@@ -510,7 +531,8 @@ def cams_at(day: datetime, when: datetime) -> dict | None:
     b = int(np.searchsorted(t, x, side="right") - 1)
     a = min(b + 1, len(t) - 1)
     w = 0.0 if a == b else (x - t[b]) / (t[a] - t[b])
-    out = {"lat": d["lat"], "lon": d["lon"], "top_hpa": float(d["top_hpa"]) if "top_hpa" in d else None}
+    out = {"lat": d["lat"], "lon": d["lon"], "top_hpa": float(d["top_hpa"]) if "top_hpa" in d else None,
+           "no2_how": str(d["no2_how"]) if "no2_how" in d else "sum"}
     for k in ("no2", "hcho"):
         if k in d:
             out[k] = ((1 - w) * d[k][b] + w * d[k][a]).astype("f4")
@@ -532,8 +554,9 @@ def pack_cams(day: datetime) -> bool:
             with np.errstate(divide="ignore", invalid="ignore"):
                 mag = np.where(a != 0, np.floor(np.log10(np.abs(a))), 0)
             small[k] = (np.round(a / 10.0 ** mag, 2) * 10.0 ** mag).astype("f4")
-    if "top_hpa" in d:
-        small["top_hpa"] = d["top_hpa"]
+    for k in ("top_hpa", "no2_how"):
+        if k in d:
+            small[k] = d[k]
     buf = io.BytesIO()
     np.savez_compressed(buf, **small)
     raw = buf.getvalue()
@@ -665,7 +688,8 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
         rec = {"pass": _clock(dom, when), "pass_utc": f"{when:%H:%MZ}", "pass_from": seen_by, "passes": clocks,
                "geoscf": ({"source": cf["source"], "run": cf["run"],
                            "hour": _clock(dom, when.replace(minute=0, second=0, microsecond=0), 60)} if cf else None),
-               "cams": ({"run": f"00Z {day.day} {day:%b}", "top_hpa": ca.get("top_hpa")} if ca else None), "kinds": {}}
+               "cams": ({"run": f"00Z {day.day} {day:%b}", "top_hpa": ca.get("top_hpa"), "no2_how": ca.get("no2_how")} if ca else None),
+               "kinds": {}}
         for kind, K in KINDS.items():
             c = cells[kind]
             tr = tr_seen = None
