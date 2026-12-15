@@ -442,10 +442,12 @@ function now() {
   return out;
 }
 function outlook() {
+  // say "in this build" only for a model whose run actually arrived
+  const used = (k, yes) => (B.models && B.models[k] && B.models[k].cycle) ? yes : "Not in this build: run was not on the server yet";
   const ai = [
-    ["ECMWF AIFS", "Global, 0.25°, 6-hourly to 15 days", "In this build", "Free open data on AWS. Has precipitation, cloud layers, 10 m and 100 m wind."],
-    ["NOAA AIGFS", "Global, 0.25°, 6-hourly to 16 days", "In this build", "Free on AWS. Precipitation, pressure and 10 m wind, no cloud. Runs usually reach AWS 7.5 to 8.5 h after their start time; the 12Z test run took 14.5 h."],
-    ["NOAA HRRR-Cast", "US, 3 km, hourly to 48 h, 9 members", "In this build (Day 1 comparison)", "Experimental. Free on AWS. The 12Z run finished about 8.5 h after its start time on the test day."],
+    ["ECMWF AIFS", "Global, 0.25°, 6-hourly to 15 days", used("aifs", "In this build"), "Free open data on AWS. Has precipitation, cloud layers, 10 m and 100 m wind."],
+    ["NOAA AIGFS", "Global, 0.25°, 6-hourly to 16 days", used("aigfs", "In this build"), "Free on AWS. Precipitation, pressure and 10 m wind, no cloud. Runs usually reach AWS 7.5 to 8.5 h after their start time; the 12Z test run took 14.5 h."],
+    ["NOAA HRRR-Cast", "US, 3 km, hourly to 48 h, 9 members", used("hrrrcast", "In this build (Day 1 comparison)"), "Experimental. Free on AWS. The 12Z run finished about 8.5 h after its start time on the test day."],
     ["StormNet", "US severe weather, to 14 days", "Link only", "Free to view on its website. Data access is a paid service."],
     ["Google WeatherNext", "Global, 0.25°, 6-hourly to 15 days, 64 members", "Not included", "Real-time data needs an approved request to Google."],
     ["NVIDIA Earth-2 models", "Open model weights", "Not included", "We would have to run them ourselves on a GPU."],
