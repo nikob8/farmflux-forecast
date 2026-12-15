@@ -225,7 +225,7 @@ def pack(day: datetime) -> bool:
                 mag = np.where(np.isfinite(a) & (a != 0), np.floor(np.log10(np.abs(a))), 0)
             a = (np.round(a / 10.0 ** mag, 3) * 10.0 ** mag).astype("f4")
         small[k] = a
-    small["file"] = np.array(path.name)
+    small["source_file"] = np.array(path.name)
     buf = io.BytesIO()
     np.savez_compressed(buf, **small)
     raw = buf.getvalue()
