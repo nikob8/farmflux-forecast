@@ -1,0 +1,47 @@
+# Checks the CAMS connection: lists what the Atmosphere Data Store offers and downloads a small
+# lower-48 sample. Runs only when started by hand. Needs the repository secret ADS_API_KEY.
+name: Check CAMS access
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "CAMS run date as YYYYMMDD (UTC). Empty means yesterday."
+        required: false
+      hour:
+        description: "CAMS run hour, 00 or 12."
+        required: false
+        default: "00"
+permissions:
+  contents: read
+jobs:
+  cams:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install "cdsapi>=0.7.4" "netCDF4>=1.7" "numpy>=2.0" "requests>=2.31"
+      - name: What the store offers
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+        run: python -m farmflux.cams check
+      - name: Download a lower-48 sample
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+          DAY: ${{ github.event.inputs.day }}
+          HOUR: ${{ github.event.inputs.hour }}
+        run: |
+          DAY="${DAY:-$(date -u -d 'yesterday' +%Y%m%d)}"
+          HOUR="${HOUR:-00}"
+          case "$DAY$HOUR" in (*[!0-9]*|"") echo "day and hour must be digits"; exit 2;; esac
+          python -m farmflux.cams fetch "$DAY" "$HOUR" data/cams
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cams-sample
+          path: data/cams
+          if-no-files-found: ignore
+          retention-days: 7
