@@ -34,21 +34,34 @@ def _session() -> requests.Session:
     return s
 
 
+# A host that keeps answering "slow down" (HTTP 503) after every retry is having a bad hour.
+# After GIVE_UP_AFTER requests in a row end that way, later requests to it fail at once, so one
+# throttled source costs a few minutes instead of the whole build.
+GIVE_UP_AFTER = 3
+_throttled: dict[str, int] = {}
+
+
 def http_get(url: str, headers: dict | None = None, tries: int = 7, timeout: int = 90) -> bytes:
-    last = None
+    host = url.split("/")[2] if "://" in url else ""
+    if _throttled.get(host, 0) >= GIVE_UP_AFTER:
+        raise RuntimeError(f"503 {url} (host is throttling, not retried)")
+    last, slow = None, False
     for k in range(tries):
         try:
             r = _session().get(url, headers=headers, timeout=timeout)
             if r.status_code in (200, 206):
+                _throttled[host] = 0
                 return r.content
             if r.status_code in (403, 404):
                 raise FileNotFoundError(f"{r.status_code} {url}")
-            last = RuntimeError(f"{r.status_code} {url}")
+            last, slow = RuntimeError(f"{r.status_code} {url}"), r.status_code == 503
         except FileNotFoundError:
             raise
         except Exception as e:  # network hiccup: retry
-            last = e
+            last, slow = e, False
         time.sleep(1.5 * (k + 1) + random.random() * 2)   # 503 "slow down" needs patience
+    if slow:
+        _throttled[host] = _throttled.get(host, 0) + 1
     raise last
 
 
@@ -204,7 +217,11 @@ def fetch_model(model_key: str, cycle: datetime, hours, dom_keys=("midwest", "ca
     if not hours:
         return []
     doms = [DOMAINS[k] for k in dom_keys]
-    ensure_grid(model, cycle, hours[0], doms, **kw)
+    try:
+        ensure_grid(model, cycle, hours[0], doms, **kw)
+    except Exception as e:  # the source is down or throttled: report it and let the build go on without this model
+        print(f"[{model_key}{tag}] not available: {type(e).__name__}: {e}")
+        return [f"{model_key} f{fh:03d}{tag} ERROR {type(e).__name__}: {e}" for fh in hours]
     out = []
     t0 = time.time()
     if model.kind == "ecmwf":      # this bucket throttles parallel readers
