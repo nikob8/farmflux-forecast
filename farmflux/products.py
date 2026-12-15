@@ -243,15 +243,25 @@ def compare(runs: list[Run], refs: Run | None, eas: Run | None, cycle, day: int,
         p = refs.raw("p_ceil3k", t)
         if p is not None:
             M.fill(ax, refs, p, S.PROB_CMAP, S.PROB_NORM, mask_below=5)
+        # 30% contour of the hourly precipitation chance, drawn only where it exists on the visible map
         pr = eas.raw("p_rain1h", t) if eas is not None else None
-        if pr is not None and np.nanmax(pr) >= 30:
-            M.outline(ax, eas, pr, 30, "#1f8f3a", lw=1.3, sigma=3)
+        peak = None
+        if pr is not None:
+            w, e, s_, n_ = dom.extent
+            seen = (eas.lon >= w) & (eas.lon <= e) & (eas.lat >= s_) & (eas.lat <= n_)
+            smooth = gaussian_filter(np.nan_to_num(np.asarray(pr, "f4")), 3)
+            peak = float(smooth[seen].max()) if seen.any() else None
+            if peak is not None and peak >= 30:
+                M.outline(ax, eas, pr, 30, "#1f8f3a", lw=1.6, sigma=3)
         M.tag(ax, "REFS ensemble", "chance of ceiling below 3,000 ft")
         L.bar(0.012, 0.19, S.CLOUD_CMAP, S.CLOUD_NORM, "Low cloud cover (%)", ticks=[10, 30, 50, 70, 90])
         L.key(0.225, 0.2, [("hatch", None, "Mid or high cloud only")])
         L.bar(0.39, 0.26, S.REFL_CMAP, S.REFL_NORM, "Simulated reflectivity (dBZ)", ticks=S.REFL_LEVELS, extend="max")
         L.bar(0.69, 0.14, S.PROB_CMAP, S.PROB_NORM, "REFS chance of ceiling below 3,000 ft (%)", ticks=[10, 30, 50, 70, 90])
-        L.key(0.85, 0.15, [("line", "#1f8f3a", "REFS 30% chance of precip")])
+        if peak is not None and peak >= 30:
+            L.key(0.85, 0.15, [("line", "#1f8f3a", "REFS 30% chance of precip")])
+        elif peak is not None:
+            L.key(0.85, 0.15, [("text", None, f"REFS precip chance max {peak:.0f}%")])
     else:
         _cloud_keys(L)
     return M.save(L.fig, out), t
