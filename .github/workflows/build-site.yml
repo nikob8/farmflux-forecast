@@ -1,8 +1,10 @@
 # Builds the briefing and, once the repository is public with Pages turned on, publishes site/.
-# It runs only when started by hand (Actions tab, "Run workflow") until the schedule below is switched on.
+# It runs when started by hand (Actions tab, "Run workflow") and once, by itself, at the moment the
+# repository is made public. The daily schedule below is switched off.
 # To publish: make the repository public, then Settings > Pages > Source: GitHub Actions.
 name: Build forecast site
 on:
+  public:               # one run when the repository changes from private to public
   workflow_dispatch:
     inputs:
       cycle:

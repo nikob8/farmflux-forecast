@@ -87,8 +87,9 @@ forecaster's to do; the air paths here stand in until then.
 ## The public site
 
 `.github/workflows/build-site.yml` builds everything on GitHub and publishes `site/` to GitHub Pages.
-It runs only when started by hand (Actions tab, "Build forecast site", "Run workflow"); the daily
-schedule in that file is commented out. The page carries a `noindex` tag so search engines do not list it.
+It runs when started by hand (Actions tab, "Build forecast site", "Run workflow") and once when the
+repository is first made public; the daily schedule in that file is commented out. Pages must be
+switched on once under Settings, Pages, Source: GitHub Actions. The page carries a `noindex` tag so search engines do not list it.
 
 ## Data credits
 
@@ -121,7 +122,7 @@ schedule in that file is commented out. The page carries a `noindex` tag so sear
 | `deck/build_deck.js` | weather slides from `brief.json` |
 | `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
-| `.github/workflows/build-site.yml` | builds on GitHub when started by hand; publishes to Pages once the repository is public; daily schedule is switched off |
+| `.github/workflows/build-site.yml` | builds on GitHub when started by hand, and once when the repository is made public; publishes to Pages; daily schedule is switched off |
 | `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log |
 
 ## Known limits of this first version
