@@ -65,12 +65,25 @@ def http_get(url: str, headers: dict | None = None, tries: int = 7, timeout: int
     raise last
 
 
-def exists(url: str) -> bool:
-    try:
-        r = _session().head(url, timeout=30)
-        return r.status_code == 200
-    except Exception:
-        return False
+def exists(url: str, tries: int = 6, pause: float = 2.0) -> bool:
+    """True when the file is on the server.
+
+    "Not found" is a final answer. A throttled answer (HTTP 503) or a dropped connection says nothing
+    about the file, so it is asked again a few times before giving up; otherwise a busy server would
+    make a run that is there look missing.
+    """
+    for k in range(tries):
+        try:
+            code = _session().head(url, timeout=30).status_code
+        except Exception:  # noqa: BLE001
+            code = 0
+        if code == 200:
+            return True
+        if code in (403, 404):
+            return False
+        if k < tries - 1:
+            time.sleep(pause * (k + 1) + random.random() * pause)
+    return False
 
 
 # ------------------------------------------------------------------ index files
