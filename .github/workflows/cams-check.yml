@@ -11,6 +11,9 @@ on:
         description: "CAMS run hour, 00 or 12."
         required: false
         default: "00"
+      cycle:
+        description: "Optional weather cycle as YYYYMMDDHH. Downloads the CAMS run its briefing uses and prints a small packed copy to the log."
+        required: false
 permissions:
   contents: read
 jobs:
@@ -31,13 +34,26 @@ jobs:
       - name: Download a lower-48 sample
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
-          DAY: ${{ github.event.inputs.day }}
-          HOUR: ${{ github.event.inputs.hour }}
+          DAY: ${{ inputs.day }}
+          HOUR: ${{ inputs.hour }}
+          CYCLE: ${{ inputs.cycle }}
         run: |
-          DAY="${DAY:-$(date -u -d 'yesterday' +%Y%m%d)}"
-          HOUR="${HOUR:-00}"
-          case "$DAY$HOUR" in (*[!0-9]*|"") echo "day and hour must be digits"; exit 2;; esac
-          python -m farmflux.cams fetch "$DAY" "$HOUR" data/cams
+          if [ -n "$CYCLE" ]; then
+            case "$CYCLE" in (*[!0-9]*) echo "cycle must be digits"; exit 2;; esac
+            python -m farmflux.cams fetch-cycle "$CYCLE"
+          else
+            DAY="${DAY:-$(date -u -d 'yesterday' +%Y%m%d)}"
+            HOUR="${HOUR:-00}"
+            case "$DAY$HOUR" in (*[!0-9]*|"") echo "day and hour must be digits"; exit 2;; esac
+            python -m farmflux.cams fetch "$DAY" "$HOUR" data/cams
+          fi
+      # The store cannot be reached from every machine. This prints the few hours the maps use as
+      # text, so a machine that can only read this log can still draw and check them.
+      - name: Print a packed copy to the log
+        if: ${{ inputs.cycle != '' }}
+        env:
+          CYCLE: ${{ inputs.cycle }}
+        run: python -m farmflux.cams pack "$CYCLE"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

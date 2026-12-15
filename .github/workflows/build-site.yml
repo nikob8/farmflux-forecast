@@ -35,9 +35,19 @@ jobs:
       - run: pip install -r requirements.txt
       - run: npm ci
         working-directory: deck
-      - name: Build the briefing
+      - name: Choose the cycle
         env:
           CYCLE: ${{ inputs.cycle }}
+        run: |
+          CYCLE="${CYCLE:-$(date -u -d '17 hours ago' +%Y%m%d)12}"
+          case "$CYCLE" in (*[!0-9]*) echo "cycle must be digits"; exit 2;; esac
+          echo "CYCLE=$CYCLE" >> "$GITHUB_ENV"
+      # The only step that sees the ADS key. Without the secret it prints a note and CAMS is left out.
+      - name: Download CAMS
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+        run: python -m farmflux.cams fetch-cycle "$CYCLE" || echo "CAMS download failed, continuing"
+      - name: Build the briefing
         run: ./run_briefing.sh "$CYCLE"
       - name: Add the decks to the site
         run: cp out/*/FarmFlux_*.pptx site/ || true

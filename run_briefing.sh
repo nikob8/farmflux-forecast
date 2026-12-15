@@ -17,6 +17,8 @@ OUT="out/${CYCLE}"
 # 3c. chemistry (GEOS-CF nitrogen species, smoke, dust, particles) and air paths from model winds
 "$PY" -m farmflux.chem "$CYCLE" "$OUT" || echo "chemistry step failed, continuing"
 "$PY" -m farmflux.traj "$CYCLE" "$OUT" || echo "air path step failed, continuing"
+# 3d. CAMS beside GEOS-CF. Uses a run already in data/cams, or downloads it when ADS_API_KEY is set; otherwise left out.
+"$PY" -m farmflux.cams build "$CYCLE" "$OUT" || echo "CAMS step failed, continuing"
 node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"   # 4. slides
 node deck/build_chem_deck.js "$OUT" "${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx" || echo "chemistry deck failed, continuing"
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/

@@ -4,20 +4,33 @@ CAMS needs a personal ADS key. This module reads it from the environment variabl
 ADS_API_KEY and never prints it. Without the key every command here stops with a
 short message and exit status 0, so a build without CAMS still works.
 
-    python -m farmflux.cams check                 # what the store offers, no download
-    python -m farmflux.cams fetch 20261214 00 data/cams   # regional subset for one run
+    python -m farmflux.cams check                          # what the store offers, no download
+    python -m farmflux.cams fetch 20261214 00 data/cams    # lower-48 subset for one run
+    python -m farmflux.cams fetch-cycle 2026121412         # the run a briefing from that cycle uses
+    python -m farmflux.cams build 2026121412 out/2026121412   # maps beside GEOS-CF, into brief.json
+    python -m farmflux.cams pack 2026121412                # small copy of the hours the maps use
+    python -m farmflux.cams unpack 2026121412 job.log      # read that copy back out of a build log
 
 CAMS runs at 00 and 12 UTC, out to 120 hours. ECMWF guarantees the 00 UTC run by
 10:00 UTC, so the 00 UTC run is the one an afternoon briefing can use.
+
+``build`` uses a run that is already on disk (data/cams/<run>/) and downloads it only when
+it is missing and a key is set. ``pack`` and ``unpack`` exist because the store cannot be
+reached from every machine: a GitHub job packs the few hours the maps need into a small
+NetCDF file and prints it to its log, and a machine without store access reads it back.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
 import sys
 import zipfile
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from .config import BRIEF_DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 
 URL = os.environ.get("ADS_API_URL", "https://ads.atmosphere.copernicus.eu/api").rstrip("/")
 DATASET = "cams-global-atmospheric-composition-forecasts"
@@ -43,6 +56,20 @@ MODEL_LEVEL = [
     "ammonium_aerosol_mass_mixing_ratio",
 ]
 WORDS = ("ammoni", "nitr", "dust", "particulate", "ozone")
+
+CAMS_DIR = Path(os.environ.get("FARMFLUX_DATA", Path(__file__).resolve().parent.parent / "data")) / "cams"
+PACK_NAME = "cams_pack.nc"
+PACK_BOX = (-127.0, -84.0, 26.0, 51.0)      # west, east, south, north: both briefing regions
+PACK_MARK = "FARMFLUX-CAMS-PACK"
+DAYS = (1, 2, 3, 4)                          # day 5 lies beyond the 120 hours of the 00 UTC run
+
+M_AIR = 28.9644                              # g per mol
+MOLAR = {"nh3": 17.031, "no": 30.006, "no2": 46.0055, "hno3": 63.013}
+AVOGADRO = 6.02214076e23
+# the store's short names for what the maps use
+SURFACE = ("nh3", "no", "no2", "hno3")       # kg per kg on the lowest model level
+COLUMNS = {"tc_nh3": "nh3", "tcno2": "no2"}  # kg per m2, whole atmosphere
+EXTRA = ("pm2p5", "duaod550")
 
 
 def key() -> str | None:
@@ -175,12 +202,358 @@ def summarize(paths: list[Path]) -> None:
                       f"shape {a.shape}  min {np.nanmin(a):.3e}  max {np.nanmax(a):.3e}")
 
 
+# ------------------------------------------------------------------ which run
+def run_for(cycle: datetime) -> datetime:
+    """The newest CAMS run that ECMWF guarantees before a briefing built from ``cycle``.
+
+    A build starts at least 5 hours after its weather cycle and a CAMS run is guaranteed
+    10 hours after its start, so the run must start at least 5 hours before the cycle."""
+    t = (cycle - timedelta(hours=5)).replace(minute=0, second=0, microsecond=0)
+    return t.replace(hour=12 if t.hour >= 12 else 0)
+
+
+def map_times(cycle: datetime, days=DAYS) -> dict:
+    """{(region key, day): UTC time of the middle of the flight window}."""
+    mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
+    return {(d.key, day): local_to_utc(d, day_date(cycle, d, day), mid) for d in BRIEF_DOMAINS for day in days}
+
+
+def needed_leads(cycle: datetime, days=DAYS) -> list[int]:
+    """The 3-hourly forecast hours on either side of every map time."""
+    run, out = run_for(cycle), set()
+    for when in map_times(cycle, days).values():
+        h = (when - run).total_seconds() / 3600
+        if 0 <= h <= 120:
+            out.update({int(h // 3) * 3, min(120, int(-(-h // 3)) * 3)})
+    return sorted(out)
+
+
+# ------------------------------------------------------------------- reading
+def _read(path: Path) -> dict:
+    """One CAMS NetCDF file as {"lat", "lon", "times", name: array(time, lat, lon)},
+    with latitude and longitude ascending and longitude from -180 to 180."""
+    import netCDF4
+    import numpy as np
+
+    with netCDF4.Dataset(path) as ds:
+        lat = np.asarray(ds["latitude"][:], "f8")
+        lon = ((np.asarray(ds["longitude"][:], "f8") + 180.0) % 360.0) - 180.0
+        if "valid_time" in ds.variables:
+            vt = ds["valid_time"]
+            secs = np.asarray(netCDF4.date2num(netCDF4.num2date(np.ravel(vt[:]), vt.units), "seconds since 1970-01-01"))
+        else:
+            ref, per = ds["forecast_reference_time"], ds["forecast_period"]
+            t0 = float(np.ravel(netCDF4.date2num(netCDF4.num2date(np.ravel(ref[:]), ref.units), "seconds since 1970-01-01"))[0])
+            unit = getattr(per, "units", "hours").lower()
+            secs = t0 + np.ravel(per[:]).astype("f8") * (3600.0 if unit.startswith("hour") else 1.0)
+        times = [datetime.fromtimestamp(float(x), UTC) for x in secs]
+        jo, io = np.argsort(lat), np.argsort(lon)
+        out = {"lat": lat[jo], "lon": lon[io], "times": times}
+        for name, v in ds.variables.items():
+            if not {"latitude", "longitude"} <= set(v.dimensions) or name in ("latitude", "longitude"):
+                continue
+            a = np.ma.filled(v[:].astype("f8"), np.nan)
+            keep = [k for k, d in enumerate(v.dimensions) if d in ("latitude", "longitude") or a.shape[k] == len(times)]
+            a = a.reshape([a.shape[k] for k in keep])
+            dims = [v.dimensions[k] for k in keep]
+            if len(dims) == 2:                                   # a single time
+                a, dims = a[None], ["t"] + dims
+            a = np.moveaxis(a, [dims.index("latitude"), dims.index("longitude")], [1, 2])
+            out[name] = a[:, jo][:, :, io]
+    return out
+
+
+def load(run: datetime, root: Path | None = None) -> dict | None:
+    """The CAMS run on disk: the full download when it is there, else the packed copy."""
+    d = Path(root or CAMS_DIR) / f"{run:%Y%m%d%H}"
+    full = sorted(p for p in d.glob("cams_*.nc") if p.name != PACK_NAME)
+    files = full or ([d / PACK_NAME] if (d / PACK_NAME).exists() else [])
+    if not files:
+        return None
+    out: dict = {}
+    for p in files:
+        part = _read(p)
+        if out and (len(part["times"]) != len(out["times"]) or part["lat"].shape != out["lat"].shape):
+            print(f"cams: {p.name} has another grid or time axis, left out")
+            continue
+        out.update(part)
+    out["packed"] = not full
+    return out
+
+
+def fields_at(data: dict, when: datetime) -> dict | None:
+    """Plotting units at one time, interpolated between forecast steps:
+    ppb near the surface, 10^15 molecules per cm2 for columns, micrograms per m3 for PM2.5."""
+    import numpy as np
+
+    times = data["times"]
+    after = next((k for k, t in enumerate(times) if t >= when), None)
+    if after is None or (after == 0 and times[0] != when):
+        return None
+    before = after if times[after] == when else after - 1
+    span = (times[after] - times[before]).total_seconds()
+    if span > 3 * 3600 + 1:                                      # a gap in a packed copy
+        return None
+    w = 0.0 if span == 0 else (when - times[before]).total_seconds() / span
+    at = lambda name: (1 - w) * data[name][before] + w * data[name][after]
+    out = {"lat": data["lat"].astype("f4"), "lon": data["lon"].astype("f4"), "steps": sorted({before, after}),
+           "between": [times[before], times[after]]}
+    for name in SURFACE:
+        if name in data:
+            out[name] = (at(name) * M_AIR / MOLAR[name] * 1e9).astype("f4")
+    if "no" in out and "no2" in out:
+        out["nox"] = out["no"] + out["no2"]
+    for name, gas in COLUMNS.items():
+        if name in data:
+            out[gas + "_col"] = (at(name) * AVOGADRO / (MOLAR[gas] * 1e-3) / 1e4 / 1e15).astype("f4")
+    if "pm2p5" in data:
+        out["pm25"] = (at("pm2p5") * 1e9).astype("f4")
+    if "duaod550" in data:
+        out["dust_aod"] = at("duaod550").astype("f4")
+    return out
+
+
+# ------------------------------------------------------- pack for a build log
+def pack(cycle: datetime, root: Path | None = None, days=DAYS) -> Path | None:
+    """Write the hours the maps need, over both regions, as one small NetCDF file.
+    Values keep 4 significant digits, which is far finer than any map or table here shows."""
+    import netCDF4
+    import numpy as np
+
+    run = run_for(cycle)
+    data = load(run, root)
+    if data is None or data.get("packed"):
+        print(f"cams pack: no full download of the {run:%HZ %-d %b} run on disk")
+        return None
+    leads = set(needed_leads(cycle, days))
+    keep = [k for k, t in enumerate(data["times"]) if round((t - run).total_seconds() / 3600) in leads]
+    w, e, s, n = PACK_BOX
+    j = np.where((data["lat"] >= s) & (data["lat"] <= n))[0]
+    i = np.where((data["lon"] >= w) & (data["lon"] <= e))[0]
+    path = Path(root or CAMS_DIR) / f"{run:%Y%m%d%H}" / PACK_NAME
+    with netCDF4.Dataset(path, "w") as ds:
+        ds.createDimension("forecast_period", len(keep))
+        ds.createDimension("latitude", len(j))
+        ds.createDimension("longitude", len(i))
+        ds.run = f"{run:%Y%m%d%H}"
+        ds.note = "Subset of an ECMWF CAMS global composition forecast, 4 significant digits."
+        v = ds.createVariable("valid_time", "i8", ("forecast_period",))
+        v.units = "seconds since 1970-01-01"
+        v[:] = [int(data["times"][k].timestamp()) for k in keep]
+        for name, vals in (("latitude", data["lat"][j]), ("longitude", data["lon"][i])):
+            ds.createVariable(name, "f4", (name,))[:] = vals
+        for name in (*SURFACE, *COLUMNS, *EXTRA):
+            if name not in data:
+                continue
+            a = data[name][keep][:, j][:, :, i]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                mag = np.where(a != 0, np.floor(np.log10(np.abs(a))), 0)
+            a = np.where(np.isfinite(a), np.round(a / 10.0 ** mag, 3) * 10.0 ** mag, np.nan)
+            opts = dict(zlib=True, complevel=9, shuffle=True)
+            try:
+                var = ds.createVariable(name, "f4", ("forecast_period", "latitude", "longitude"),
+                                        significant_digits=4, **opts)
+            except (TypeError, ValueError, RuntimeError):
+                var = ds.createVariable(name, "f4", ("forecast_period", "latitude", "longitude"), **opts)
+            var[:] = a
+    return path
+
+
+def print_pack(path: Path) -> None:
+    """Print a packed file to the log as base64 between two marker lines."""
+    raw = path.read_bytes()
+    text = base64.b64encode(raw).decode()
+    print(f"{PACK_MARK} BEGIN {path.parent.name} {len(raw)}")
+    for k in range(0, len(text), 120):
+        print(text[k:k + 120])
+    print(f"{PACK_MARK} END")
+
+
+def unpack(cycle: datetime, log: Path, root: Path | None = None) -> Path | None:
+    """Read a packed file back out of a saved build log."""
+    lines = log.read_text(errors="replace").splitlines()
+    clean = [re.sub(r"^\S*\d{4}-\d\d-\d\dT[\d:.]+Z ", "", ln).strip() for ln in lines]
+    try:
+        a = next(k for k, ln in enumerate(clean) if ln.startswith(PACK_MARK + " BEGIN"))
+        b = next(k for k, ln in enumerate(clean) if ln.startswith(PACK_MARK + " END") and k > a)
+    except StopIteration:
+        print("cams unpack: no packed file in this log")
+        return None
+    _, _, run, size = clean[a].split()
+    raw = base64.b64decode("".join(clean[a + 1:b]))
+    if len(raw) != int(size):
+        print(f"cams unpack: {len(raw)} bytes read, {size} expected, so the copy is not used")
+        return None
+    if run != f"{run_for(cycle):%Y%m%d%H}":
+        print(f"cams unpack: the log holds run {run}, this cycle wants {run_for(cycle):%Y%m%d%H}")
+    path = Path(root or CAMS_DIR) / run / PACK_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return path
+
+
+# -------------------------------------------------------------------- figure
+def _grid(dom: Domain, f: dict, name: str):
+    import numpy as np
+
+    from .icing import Grid
+
+    w, e, s, n = dom.extent
+    j = np.where((f["lat"] >= s - 0.6) & (f["lat"] <= n + 0.6))[0]
+    i = np.where((f["lon"] >= w - 0.6) & (f["lon"] <= e + 0.6))[0]
+    lon, lat = np.meshgrid(f["lon"][i], f["lat"][j])
+    return Grid(f"{name}{len(i)}x{len(j)}", dom, lon, lat, (j[0], j[-1] + 1, i[0], i[-1] + 1)), (j, i)
+
+
+def numbers(dom: Domain, f: dict) -> dict:
+    """Mean and highest value in each target box. A box smaller than the grid takes its nearest point."""
+    import numpy as np
+
+    grid, (j, i) = _grid(dom, f, "cams")
+    out = {}
+    for t in dom.targets:
+        w, e, s, n = t.box
+        m = (grid.lon >= w) & (grid.lon <= e) & (grid.lat >= s) & (grid.lat <= n)
+        if not m.any():
+            d2 = (grid.lon - (w + e) / 2) ** 2 + (grid.lat - (s + n) / 2) ** 2
+            m = d2 == d2.min()
+        row = {"points": int(m.sum())}
+        for k in ("nh3", "nox", "hno3", "nh3_col", "no2_col", "pm25"):
+            if k in f:
+                a = f[k][np.ix_(j, i)][m]
+                row[k], row[k + "_max"] = float(np.nanmean(a)), float(np.nanmax(a))
+        out[t.key] = row
+    return out
+
+
+def compare_figure(dom: Domain, cf: dict | None, ca: dict, when: datetime, out: Path):
+    """Four maps in a row: ammonia in GEOS-CF and CAMS, then NO + NO2 in both, each pair on one colour scale."""
+    import numpy as np
+
+    from . import chem as C, maps as M
+
+    kinds = [("nh3", "ammonia", C.NH3_CMAP, C.NH3_NORM, C.NH3_LEVELS, "NH3 near the surface, ppb"),
+             ("nox", "NO + NO2", C.NOX_CMAP, C.NOX_NORM, C.NOX_LEVELS, "NO + NO2 near the surface, ppb")]
+    models = [("GEOS-CF", cf, C.cf_grid(dom, cf) if cf is not None else None),
+              ("CAMS", ca, _grid(dom, ca, "cams"))]
+    L = M.Layout(dom, 4, key_h=1.06, bar_y=0.5)
+    for c, (name, word, cmap, norm, levels, unit) in enumerate(kinds):
+        for m, (model, f, g) in enumerate(models):
+            ax = L.axes[c * 2 + m]
+            M.base(ax, dom, labels=(c == 0 and m == 0), lw=0.8)
+            have = f is not None and name in f
+            if have:
+                grid, ji = g
+                M.fill(ax, grid, f[name][np.ix_(*ji)], cmap, norm, mask_below=levels[0])
+            M.tag(ax, f"{model} · {word}", None if have else "no data")
+        tk = levels[::2] if len(levels) > 8 else levels
+        L.bar(0.012 + c * 0.499, 0.26, cmap, norm, unit, ticks=tk, ticklabels=[f"{v:g}" for v in tk])
+    a, b = ca["between"]
+    how = f"its {a:%HZ} step" if a == b else f"between its {a:%HZ} and {b:%HZ} steps"
+    L.note(f"Both for {fmt_local(dom, when)}, lowest model level. GEOS-CF (NASA): mean of the hour from then, 0.25°. "
+           f"CAMS (ECMWF): {how}, 0.4°.")
+    return M.save(L.fig, out)
+
+
+# --------------------------------------------------------------------- build
+def build(cycle: datetime, out: Path, days=DAYS) -> dict:
+    """Add a two-model figure per day and a ``cams`` block to brief.json."""
+    run = run_for(cycle)
+    brief_file = out / "brief.json"
+    brief = json.loads(brief_file.read_text())
+    for dom in BRIEF_DOMAINS:
+        info = brief["domains"][dom.key]
+        info["figures"] = [f for f in info["figures"] if not f["id"].startswith("cams_")]
+    block = {"run": f"{run:%HZ %-d %b}", "status": "ok", "domains": {d.key: {"days": {}} for d in BRIEF_DOMAINS}}
+
+    data = load(run)
+    if data is None and key():
+        try:
+            fetch(f"{run:%Y%m%d}", f"{run:%H}", CAMS_DIR)
+            data = load(run)
+        except Exception as e:  # noqa: BLE001
+            print(f"cams: download failed ({type(e).__name__}: {e})")
+    if data is None:
+        block["status"] = "no key" if not key() else "download failed"
+        print(f"cams: no data for the {block['run']} run ({block['status']}), so CAMS is left out")
+        brief["cams"] = block
+        brief_file.write_text(json.dumps(brief, indent=1))
+        return block
+    block["packed"] = bool(data.get("packed"))
+
+    from . import chem as C, style as S
+
+    S.setup()
+    try:
+        t0, nt = C.cf_axis(C.COLLS["chm"][0])
+        cf_run = (t0 - timedelta(minutes=30)).strftime("%HZ %-d %b")
+    except Exception as e:  # noqa: BLE001
+        print(f"cams: GEOS-CF not reachable for the comparison ({type(e).__name__}: {e})")
+        t0, nt, cf_run = None, 0, None
+    times = map_times(cycle, days)
+    for day in days:
+        for dom in BRIEF_DOMAINS:
+            info = brief["domains"][dom.key]
+            if day > len(info["days"]):
+                continue
+            when = times[(dom.key, day)]
+            ca = fields_at(data, when)
+            if ca is None:
+                continue
+            cf = None
+            if t0 is not None:
+                try:
+                    cf = C.cf_fields(when + timedelta(minutes=30), t0, nt)
+                except Exception as e:  # noqa: BLE001
+                    print(f"cams day {day} {dom.key}: GEOS-CF failed ({type(e).__name__}: {e})")
+            label = info["days"][day - 1]["label"]
+            p = compare_figure(dom, cf, ca, when, out / dom.key / f"cams_d{day}.png")
+            src = f"ECMWF CAMS, {block['run']} run, 0.4 degree" + (f"; NASA GEOS-CF, {cf_run} run, 0.25 degree" if cf else "")
+            info["figures"].append({"id": f"cams_d{day}", "group": "Chemistry", "title": f"Nitrogen species in two models, {label}",
+                                    "source": src, "note": "Where both models put high values, the forecast is on firmer ground.",
+                                    "file": f"{dom.key}/{p.name}"})
+            rec = {"label": label, "time": fmt_local(dom, when), "cams": numbers(dom, ca)}
+            if cf:
+                rec["geoscf"] = {k: {n: v[n] for n in ("nh3", "nox", "nh3_col") if n in v}
+                                 for k, v in C.cf_numbers(dom, cf).items()}
+            block["domains"][dom.key]["days"][str(day)] = rec
+        print(f"cams day {day}: done", flush=True)
+    brief["cams"] = block
+    brief_file.write_text(json.dumps(brief, indent=1))
+    return block
+
+
+def _cycle(text: str) -> datetime:
+    return datetime.strptime(text, "%Y%m%d%H").replace(tzinfo=UTC)
+
+
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("check", "fetch"):
+    if not argv or argv[0] not in ("check", "fetch", "fetch-cycle", "build", "pack", "unpack"):
         print(__doc__)
         return 2
     if argv[0] == "check":
         return check()
+    if argv[0] == "build":
+        build(_cycle(argv[1]), Path(argv[2]))
+        return 0
+    if argv[0] == "fetch-cycle":
+        run = run_for(_cycle(argv[1]))
+        if load(run) is None or load(run).get("packed"):
+            files = fetch(f"{run:%Y%m%d}", f"{run:%H}", CAMS_DIR)
+            if files:
+                summarize(files)
+        else:
+            print(f"The {run:%HZ %-d %b} CAMS run is already on disk.")
+        return 0
+    if argv[0] == "pack":
+        p = pack(_cycle(argv[1]))
+        if p:
+            print_pack(p)
+        return 0
+    if argv[0] == "unpack":
+        p = unpack(_cycle(argv[1]), Path(argv[2]))
+        print(f"wrote {p}" if p else "nothing written")
+        return 0 if p else 1
     day, hour, out = argv[1], argv[2], argv[3]
     files = fetch(day, hour, out)
     if files:
