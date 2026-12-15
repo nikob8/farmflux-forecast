@@ -14,6 +14,9 @@ on:
       cycle:
         description: "Optional weather cycle as YYYYMMDDHH. Downloads the CAMS run its briefing uses and prints a small packed copy to the log."
         required: false
+      satcheck_day:
+        description: "Optional day as YYYYMMDD. Skips the sample and downloads only the few CAMS fields the satellite check uses for that day."
+        required: false
 permissions:
   contents: read
 jobs:
@@ -32,6 +35,7 @@ jobs:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
         run: python -m farmflux.cams check
       - name: Download a lower-48 sample
+        if: ${{ inputs.satcheck_day == '' }}
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
           DAY: ${{ inputs.day }}
@@ -50,10 +54,21 @@ jobs:
       # The store cannot be reached from every machine. This prints the few hours the maps use as
       # text, so a machine that can only read this log can still draw and check them.
       - name: Print a packed copy to the log
-        if: ${{ inputs.cycle != '' }}
+        if: ${{ inputs.cycle != '' && inputs.satcheck_day == '' }}
         env:
           CYCLE: ${{ inputs.cycle }}
         run: python -m farmflux.cams pack "$CYCLE"
+      # The satellite check compares formaldehyde and NO2 columns. This downloads those few fields for one
+      # day, prints what the files hold, and prints the two derived columns as text for a machine without store access.
+      - name: CAMS columns for the satellite check
+        if: ${{ inputs.satcheck_day != '' }}
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+          DAY: ${{ inputs.satcheck_day }}
+        run: |
+          case "$DAY" in (*[!0-9]*) echo "day must be digits"; exit 2;; esac
+          python -m farmflux.satcheck fetch-cams --day "$DAY"
+          python -m farmflux.satcheck pack-cams --day "$DAY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

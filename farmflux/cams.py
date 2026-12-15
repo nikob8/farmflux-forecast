@@ -55,7 +55,7 @@ MODEL_LEVEL = [
     "nitric_acid",
     "ammonium_aerosol_mass_mixing_ratio",
 ]
-WORDS = ("ammoni", "nitr", "dust", "particulate", "ozone")
+WORDS = ("ammoni", "nitr", "dust", "particulate", "ozone", "formaldehyde", "pressure")
 
 CAMS_DIR = Path(os.environ.get("FARMFLUX_DATA", Path(__file__).resolve().parent.parent / "data")) / "cams"
 PACK_NAME = "cams_pack.nc"
