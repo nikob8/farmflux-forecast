@@ -46,8 +46,11 @@ WORDS = ("ammoni", "nitr", "dust", "particulate", "ozone")
 
 
 def key() -> str | None:
-    k = os.environ.get("ADS_API_KEY", "").strip()
-    k = re.sub(r"^key\s*:\s*", "", k).strip().strip("'\"")
+    """The personal key. Accepts the bare key or the whole two-line box from the ADS page
+    ("url: ..." and "key: ..."), which is what people tend to copy."""
+    raw = os.environ.get("ADS_API_KEY", "")
+    m = re.search(r"key\s*:\s*(\S+)", raw)
+    k = (m.group(1) if m else raw).strip().strip("'\"")
     return k or None
 
 
