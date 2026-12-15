@@ -59,8 +59,19 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
 
     # Global models every 6 h out to a week
     hrs6 = list(range(6, 169, 6))
-    for key in ("gfs", "ifs", "aifs"):
-        note(key, cycle, hrs6, fetch.fetch_model(key, cycle, hrs6, GLOBAL_DOMS, workers=workers))
+    note("gfs", cycle, hrs6, fetch.fetch_model("gfs", cycle, hrs6, GLOBAL_DOMS, workers=workers))
+
+    # ECMWF's 12Z run reaches the open-data bucket near 19:45 UTC, after an afternoon briefing is built.
+    # Use the newest run that reaches a week ahead (the 06Z and 18Z runs stop at 144 hours).
+    for key in ("ifs", "aifs"):
+        ec = fetch.latest_cycle(key, cycle, need_fh=168, back=4)
+        if ec is None:
+            man["models"][key] = {"cycle": None}
+            print(f"[{key}] no run found on the server")
+            continue
+        shift = fh_of(ec, cycle)
+        hrs = [h + shift for h in hrs6 if h + shift <= 240]
+        note(key, ec, hrs, fetch.fetch_model(key, ec, hrs, GLOBAL_DOMS, workers=workers))
 
     # NOAA's AI global model can lag on AWS: use the newest cycle that is complete
     ai_cycle = fetch.latest_cycle("aigfs", cycle, need_fh=168)

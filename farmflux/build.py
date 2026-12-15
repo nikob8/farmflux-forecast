@@ -42,9 +42,19 @@ def _manifest(cycle):
     return json.loads(f.read_text()) if f.exists() else {"models": {}}
 
 
-def _aigfs_cycle(man, cycle):
-    c = man.get("models", {}).get("aigfs", {}).get("cycle")
+def _model_cycle(man, key):
+    """The run the download step used for a model that can lag behind the briefing cycle."""
+    c = (man.get("models", {}).get(key) or {}).get("cycle")
     return datetime.strptime(c, "%Y-%m-%d %HZ").replace(tzinfo=UTC) if c else None
+
+
+def _lagging(man, dom):
+    """ECMWF IFS, ECMWF AIFS and NOAA AIGFS runs, each from the cycle the manifest names."""
+    out = []
+    for key in ("ifs", "aifs", "aigfs"):
+        c = _model_cycle(man, key)
+        out.append(_try_run(key, c, dom) if c else None)
+    return out
 
 
 # ------------------------------------------------------------ NOAA outlooks
@@ -96,9 +106,8 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
     hrrr, rrfs = _try_run("hrrr", cycle, dom), _try_run("rrfs", cycle, dom)
     refs, eas = _try_run("refs", cycle, dom), _try_run("refs_eas", cycle, dom)
     hcast = _try_run("hrrrcast", cycle, dom, "_m00")
-    gfs, ifs, aifs = (_try_run(k, cycle, dom) for k in ("gfs", "ifs", "aifs"))
-    ac = _aigfs_cycle(man, cycle)
-    aigfs = _try_run("aigfs", ac, dom) if ac else None
+    gfs = _try_run("gfs", cycle, dom)
+    ifs, aifs, aigfs = _lagging(man, dom)
 
     info = {"key": dom.key, "name": dom.name, "tz": dom.tz,
             "targets": [{"key": t.key, "name": t.name, "note": t.note, "priority": t.priority, "box": t.box}
@@ -227,9 +236,7 @@ def build(cycle: datetime, out: Path) -> dict:
         print("built", dom.key, len(brief["domains"][dom.key]["figures"]), "figures", flush=True)
 
     # extended outlook: physics and AI global models side by side
-    ac = _aigfs_cycle(man, cycle)
-    runs = [r for r in (_try_run("gfs", cycle, CONUS), _try_run("ifs", cycle, CONUS), _try_run("aifs", cycle, CONUS),
-                        _try_run("aigfs", ac, CONUS) if ac else None) if r is not None]
+    runs = [r for r in (_try_run("gfs", cycle, CONUS), *_lagging(man, CONUS)) if r is not None]
     if runs:
         (out / "extended").mkdir(exist_ok=True)
         p = products.extended(runs, cycle, out / "extended" / "global_d456.png", brief_dom=BRIEF_DOMAINS[0])
