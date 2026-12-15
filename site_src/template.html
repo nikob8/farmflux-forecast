@@ -160,9 +160,9 @@ const PRODUCTS = [
   { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2" };
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid" };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
 const view = () => (["overview", "now", "maps", "chemistry", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
@@ -277,6 +277,16 @@ const tint = (kind, v) => { if (v == null) return null; const i = TINT[kind].fin
 const mm = (r, k, f = f1) => (r && r[k] != null ? `${f(r[k])} (${f(r[k + "_max"])})` : "–");
 const pathText = (x, back) => (!x ? "–" : x.dir === "calm" ? `nearly calm, ${x.km} km in ${x.hours} h` :
   `${back ? "from the" : "toward the"} ${x.dir}, ${x.km} km in ${x.hours} h` + (x.left_map ? " (leaves the map)" : ""));
+// all the paths of one box: directions of the far ends (with counts when there is more than one), then distances
+const bundleText = (b, back) => {
+  if (!b) return "–";
+  const one = b.sectors.length === 1 && !b.calm;
+  const dirs = b.sectors.map(([d, n]) => (one ? d : `${d} (${n})`)).join(", ");
+  const lead = b.sectors.length ? `${back ? "from the" : "toward the"} ${dirs}` + (b.calm ? `, nearly calm (${b.calm})` : "") : "nearly calm";
+  const km = b.km_min === b.km_max ? `${b.km_med} km` : `${b.km_med} km typical, ${b.km_min} to ${b.km_max}`;
+  return `${lead}; ${km}` + (b.left_map ? `; ${b.left_map === b.n ? "all" : b.left_map} leave the map, so farther than this` : "");
+};
+const TVIEW = [{ id: "grid", name: "Grid across each box" }, { id: "centre", name: "Box centre, wind sources compared" }];
 // ---- satellite check: what TEMPO and TROPOMI saw beside what the two models had
 const SATK = [{ id: "no2", name: "NO2" }, { id: "hcho", name: "Formaldehyde" }];
 function satCard(d) {
@@ -348,7 +358,8 @@ function chemistry() {
     st.cprod = p.id; st.cday = day;
     const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day], cm = B.cams && B.cams.status === "ok" && B.cams.domains[d.key];
     const row = (t, cells) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...cells.map((c) => el("td", {}, c)));
-    let head = [], rows = [], sub = "";
+    let head = [], rows = [], sub = "", shown = fig(`${p.id}_d${day}`);
+    const views = p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`);
     if (p.id === "nitrogen" && cd.nitrogen) {
       head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
       rows = d.targets.map((t) => { const r = cd.nitrogen[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
@@ -366,6 +377,13 @@ function chemistry() {
       head = ["Target box", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
       rows = d.targets.map((t) => { const a = cd.aerosol[t.key], r = (cd.nitrogen || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
       sub = "Box mean, with the highest grid value in brackets, 8 m above the ground. A model fire is a 3 km grid cell where the RRFS burns at 5 MW or more.";
+    } else if (p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`) && st.tview !== "centre") {
+      shown = fig(`trajgrid_d${day}`);
+      const g = td.grid, bh = B.traj.back_hours, fh = B.traj.fwd_hours;
+      head = ["Target box", "Start points", `Air arrives, ${bh} h back`, `Already over the box ${bh} h before`, `Air leaves, ${fh} h on`, `Still over the box after ${fh} h`];
+      rows = d.targets.map((t) => { const r = g.targets[t.key]; return !r ? row(t, ["–", "–", "–", "–", "–"]) :
+        row(t, [`${r.back.n} (${r.nx} by ${r.ny})`, bundleText(r.back, true), `${r.back.inside} of ${r.back.n}`, bundleText(r.fwd, false), `${r.fwd.inside} of ${r.fwd.n}`]); });
+      sub = `Paths start from a grid of points about 60 km apart across each whole box and follow the ${g.series.label}. Arriving paths run ${bh} hours back from ${td.arrive}; leaving paths run ${fh} hours on from ${td.release}. A number after a direction is how many paths have their far end that way, so two directions in one box mean a wind shift across it. Air that was already over the box ${bh} hours before, or is still over it after ${fh} hours, is slow air in which the box's own emissions can build up. Distances are straight lines from each start point. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
     } else if (p.id === "traj" && td) {
       const first = td.series[0], rest = td.series.slice(1);
       head = ["Target box", `Air arrives (${first.label})`, `Air leaves (${first.label})`, ...rest.map((x) => x.label)];
@@ -374,13 +392,14 @@ function chemistry() {
       sub = `Arriving paths run ${B.traj.back_hours} hours back from ${td.arrive}. Leaving paths run ${B.traj.fwd_hours} hours on from ${td.release}. Distances are straight lines from the centre of the box. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
     }
     out.push(el("section", { class: "card" },
-      el("h2", {}, fig(`${p.id}_d${day}`).title),
+      el("h2", {}, shown.title),
       el("div", { class: "row" }, seg(avail, p.id, (v) => { st.cprod = v; save(); render(); }, "Product")),
+      views ? el("div", { class: "row" }, seg(TVIEW, st.tview === "centre" ? "centre" : "grid", (v) => { st.tview = v; save(); render(); }, "Start points")) : null,
       el("div", { class: "row" }, seg(d.days.map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !has(x.day) })), day, (v) => { st.cday = v; save(); render(); }, "Day"),
         el("span", { class: "sub" }, "Left and right arrow keys change the day.")),
-      figure(fig(`${p.id}_d${day}`)),
+      figure(shown),
       sub ? el("p", { class: "sub" }, sub) : null,
-      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null));
+      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain", style: head.length >= 6 ? "min-width:760px" : null }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null));
   }
   const sat = satCard(d);
   if (sat) out.push(sat);
@@ -388,7 +407,7 @@ function chemistry() {
     el("table", { class: "plain" }, el("tbody", {},
       [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
-       ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
+       ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds: from a grid of points across each whole box with one wind source, and from the box centre with every wind source side by side. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
        ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday."],
        ["ECMWF CAMS", B.cams && B.cams.status === "ok"
          ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`

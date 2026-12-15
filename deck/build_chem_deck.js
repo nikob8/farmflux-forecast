@@ -122,6 +122,23 @@ const sides = {
     if (y + 0.75 <= 6.9) s.addText(`Box means near the surface for ${rec.time.replace(/^\w+ \d+ \w+, /, "")}. Where the models differ, treat the amount as uncertain.`,
       { x, y, w, h: 0.75, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Two-model key" });
   },
+  // the grid of paths across each whole box: leading direction and typical distance, with a mark where a box holds two flows
+  trajGrid: (dom, day) => (s, pos) => {
+    const td = trajDay(dom, day), g = td && td.grid;
+    if (!g) return;
+    const x = pos.x + pos.w + 0.4, w = W - MX - x, cw = (w - 0.62) / 2;
+    const txt = (b, back) => {
+      if (!b) return "–";
+      if (!b.sectors.length) return "nearly calm";
+      const mixed = b.sectors.length > 1 && b.sectors[1][1] >= b.n / 4;
+      return `${back ? "from" : "toward"} ${b.sectors[0][0]}${mixed ? ` and ${b.sectors[1][0]}` : ""}, ${b.km_med} km`;
+    };
+    const body = [[headCell("Box", "left"), headCell(`Arrives, ${brief.traj.back_hours} h back`), headCell(`Leaves, ${brief.traj.fwd_hours} h on`)]];
+    for (const t of dom.targets) { const r = g.targets[t.key] || {}; body.push([keyCell(t), plainCell(txt(r.back, true)), plainCell(txt(r.fwd, false))]); }
+    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Air paths across each box" });
+    s.addText(`Paths start from a grid of points across each whole box and follow the ${g.series.label}. The table gives the leading direction and the typical straight-line distance; two directions mean a wind shift across the box. Arriving air is traced back from ${td.arrive}; leaving air forward from ${td.release}. One wind level, no vertical motion or spreading. Not a HYSPLIT run.`,
+      { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.6, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
+  },
   traj: (dom, day) => (s, pos) => {
     const td = trajDay(dom, day);
     if (!td) return;
@@ -199,13 +216,15 @@ function particleTitle(dom, day, lead) {
   if (fig(mw, "nitrogen", 1)) await figureSlide("Day 1", fig(mw, "nitrogen", 1), { title: nitrogenTitle(mw, 1, "Day 1"), side: sides.nitrogen(mw, 1), caption: "" });
   if (fig(mw, "cams", 1)) await figureSlide("Day 1", fig(mw, "cams", 1), { title: camsTitle(mw, 1, "Day 1"), side: sides.cams(mw, 1), caption: "", figW: 9.7 });
   if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: the emissions behind the forecast", side: sides.emission(mw, 1), caption: "", figW: 6.9 });
-  if (fig(mw, "traj", 1)) await figureSlide("Day 1", fig(mw, "traj", 1), { title: "Day 1: where the air comes from and goes", side: sides.traj(mw, 1), caption: "", figW: 7.2 });
+  if (fig(mw, "trajgrid", 1)) await figureSlide("Day 1", fig(mw, "trajgrid", 1), { title: "Day 1: where the air comes from and goes", side: sides.trajGrid(mw, 1), caption: "", figW: 7.2 });
+  else if (fig(mw, "traj", 1)) await figureSlide("Day 1", fig(mw, "traj", 1), { title: "Day 1: where the air comes from and goes", side: sides.traj(mw, 1), caption: "", figW: 7.2 });
   if (fig(mw, "particles", 1)) await figureSlide("Day 1", fig(mw, "particles", 1), { title: particleTitle(mw, 1, "Day 1"), side: sides.particles(mw, 1), caption: "" });
 
   // Days 2 to 4: the nitrogen maps, and the air paths for Day 2
   for (const day of [2, 3, 4]) {
     if (fig(mw, "nitrogen", day)) await figureSlide("Days 2 to 4", fig(mw, "nitrogen", day), { title: nitrogenTitle(mw, day, `Day ${day}`), side: sides.nitrogen(mw, day), caption: "" });
-    if (day === 2 && fig(mw, "traj", day)) await figureSlide("Days 2 to 4", fig(mw, "traj", day), { title: "Day 2: where the air comes from and goes", side: sides.traj(mw, day), caption: "", figW: 7.2 });
+    if (day === 2 && fig(mw, "trajgrid", day)) await figureSlide("Days 2 to 4", fig(mw, "trajgrid", day), { title: "Day 2: where the air comes from and goes", side: sides.trajGrid(mw, day), caption: "", figW: 7.2 });
+    else if (day === 2 && fig(mw, "traj", day)) await figureSlide("Days 2 to 4", fig(mw, "traj", day), { title: "Day 2: where the air comes from and goes", side: sides.traj(mw, day), caption: "", figW: 7.2 });
   }
 
   // California
@@ -213,7 +232,8 @@ function particleTitle(dom, day, lead) {
     outlookSlide("California", ca, null);
     if (fig(ca, "nitrogen", 1)) await figureSlide("California", fig(ca, "nitrogen", 1), { title: nitrogenTitle(ca, 1, "California Day 1"), side: sides.nitrogen(ca, 1), caption: "" });
     if (fig(ca, "cams", 1)) await figureSlide("California", fig(ca, "cams", 1), { title: camsTitle(ca, 1, "California"), side: sides.cams(ca, 1), caption: "", figW: 9.7 });
-    if (fig(ca, "traj", 1)) await figureSlide("California", fig(ca, "traj", 1), { title: "California Day 1: where the air travels", side: sides.traj(ca, 1), caption: "", figW: 7.2 });
+    if (fig(ca, "trajgrid", 1)) await figureSlide("California", fig(ca, "trajgrid", 1), { title: "California Day 1: where the air travels", side: sides.trajGrid(ca, 1), caption: "", figW: 7.2 });
+    else if (fig(ca, "traj", 1)) await figureSlide("California", fig(ca, "traj", 1), { title: "California Day 1: where the air travels", side: sides.traj(ca, 1), caption: "", figW: 7.2 });
     if (fig(ca, "particles", 1)) await figureSlide("California", fig(ca, "particles", 1), { title: particleTitle(ca, 1, "California Day 1"), side: sides.particles(ca, 1), caption: "" });
   }
 

@@ -33,7 +33,7 @@ Or step by step:
 | 3a | `python -m farmflux.current out/2026121412` | station flight categories and satellite images, added to `brief.json` |
 | 3b | `python -m farmflux.icing 2026121412 out/2026121412` | icing by altitude, added to `brief.json` |
 | 3c | `python -m farmflux.chem 2026121412 out/2026121412` | nitrogen species, emissions, smoke, dust and particles, added to `brief.json` |
-| 3d | `python -m farmflux.traj 2026121412 out/2026121412` | forward and backward air paths from model winds, added to `brief.json` |
+| 3d | `python -m farmflux.traj 2026121412 out/2026121412` | forward and backward air paths from model winds, from a grid of points across each box and from each box centre, added to `brief.json` |
 | 3e | `python -m farmflux.cams build 2026121412 out/2026121412` | ammonia and NO + NO2 in GEOS-CF and CAMS side by side; left out when no CAMS run is on disk and no key is set |
 | 3f | `python -m farmflux.satcheck build out/2026121412` | satellite check: NO2 and formaldehyde columns from TEMPO and TROPOMI beside GEOS-CF and CAMS for the newest complete satellite day (`--day YYYYMMDD` picks another) |
 | 4a | `node deck/build_deck.js out/2026121412 briefing.pptx` | the weather deck |
@@ -81,7 +81,7 @@ Chemistry and air paths:
 |---|---|---|
 | Ammonia, NO + NO2, HNO3, their columns, emissions, PM2.5 | NASA GEOS-CF version 2, 0.25 degree, read as small subsets from `opendap.nccs.nasa.gov/dods/gmao/geos-cf/v2/fcst/<collection>.latest` | no key; one 5-day forecast a day, labelled 09Z, which reached the server between 16 and 20 UTC on the test day; hourly means, lowest model layer |
 | Smoke, dust, fire power | RRFS (`2dfld` files) and HRRR-Smoke (`wrfsfc` files) on AWS | 8 m above ground; these models carry smoke and dust only, so total PM2.5 comes from GEOS-CF |
-| Air paths | computed in `farmflux/traj.py` from the cached RRFS, HRRR and GFS winds | boundary-layer mean wind where the model has it, else 80 m; no vertical motion or dispersion; **not** HYSPLIT or STILT |
+| Air paths | computed in `farmflux/traj.py` from the cached RRFS, HRRR and GFS winds | boundary-layer mean wind where the model has it, else 80 m; no vertical motion or dispersion; **not** HYSPLIT or STILT. Two figures a day: a grid of start points about 60 km apart across each whole box with one wind source (12 hours back, 8 hours on), and the box centre with every wind source side by side |
 | CAMS (ECMWF) | Copernicus Atmosphere Data Store | 0.4 degree, runs at 00 and 12 UTC out to 120 hours; `farmflux/cams.py` downloads the lower 48 and draws it beside GEOS-CF; needs a personal key in `ADS_API_KEY` (on GitHub: the repository secret of the same name, seen by one download step only) |
 | TEMPO NO2 and formaldehyde (satellite check) | NASA Earthdata GIS image services, `gis.earthdata.nasa.gov/portal/rest/services/<collection>/<name>/ImageServer` | no login; near-real-time level 3 at 0.02 degree, read as numbers with `exportImage` and a `sliceId` per hourly scan; the service keeps about two days; NASA has already removed poor retrievals; provisional |
 | TROPOMI NO2 and formaldehyde (satellite check) | Sentinel-5P open data on AWS, bucket `meeo-s5p` (eu-central-1), `COGT/NRTI/<product>/YYYY/MM/DD/` | no login; near-real-time level 2 as GeoTIFF at 0.035 degree, one value file and one quality file per 5-minute granule; kept when quality is above 0.75 (NO2) or 0.5 (formaldehyde); files follow the pass by about three hours |
@@ -125,7 +125,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `farmflux/current.py` | station flight categories and GOES images ("Now") |
 | `farmflux/icing.py` | icing by altitude layer: official forecast for the flight day, RRFS estimate for Days 1 to 3 |
 | `farmflux/chem.py` | GEOS-CF nitrogen species and emissions; RRFS and HRRR smoke, dust, fires |
-| `farmflux/traj.py` | air paths to and from each target box (own integration, tested against a constant wind and a there-and-back run) |
+| `farmflux/traj.py` | air paths to and from each target box, from a grid across the box and from its centre (own integration, tested against a constant wind and a there-and-back run) |
 | `farmflux/cams.py` | CAMS access check, download, the two-model figure and numbers (needs `ADS_API_KEY` to download) |
 | `farmflux/satcheck.py` | satellite check: reads TEMPO, TROPOMI, GEOS-CF and CAMS columns for one day, draws them side by side and writes box means (the CAMS part needs `ADS_API_KEY`) |
 | `deck/common.js` | theme, slide layouts and figure helpers shared by both decks |
@@ -147,6 +147,6 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - Icing on Days 1 to 3 is an estimate from RRFS, without severity. Layers are above sea level.
 - No automated tests yet. Figures use the Inter font when installed, otherwise DejaVu Sans.
 - Chemistry has no good-day thresholds: the tints only rank the targets. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
-- Air paths start at the centre of each box and follow a single wind level. They are a first look at transport, not a footprint.
+- Air paths follow a single wind level, from a grid of points across each box or from its centre. They are a first look at transport, not a footprint.
 - The satellite check uses the satellite columns as delivered and applies no averaging kernels to the models, so it shows patterns and rough amounts, not a validation. A satellite mean covers only the part of a box the satellite measured. TROPOMI NO2 can come out negative at low sun over snow. Where a region is seen by two TROPOMI passes about 100 minutes apart, the pass that covers more of it comes first and sets the hour the models are shown for.
 - The ECMWF open-data bucket on AWS sometimes refuses requests (HTTP 503). The build then reads those files from the Google Cloud copy; if both refuse, it skips those hours and says so. The 12Z ECMWF run is not out until about 19:45 UTC, so an earlier build uses the newest run that is.

@@ -3,9 +3,13 @@
     python -m farmflux.traj 2026121412 out/2026121412
 
 This is not HYSPLIT or STILT. Each path follows one horizontal wind field of a weather model
-(the boundary-layer mean wind where the model publishes one, the 80 m wind otherwise) from the
-centre of a target box. There is no vertical motion, no mixing and no dispersion, so a path
-is a first look at the transport direction and distance, not a footprint.
+(the boundary-layer mean wind where the model publishes one, the 80 m wind otherwise). There is
+no vertical motion, no mixing and no dispersion, so a path is a first look at the transport
+direction and distance, not a footprint.
+
+Two figures a day: paths from the centre of each target box with every wind source side by side
+(how much the models differ), and paths from a grid of points across each whole box with one wind
+source (how the origin and the outflow differ across the box).
 
 Method: winds are interpolated linearly in space and time (hourly fields for the 3 km models,
 6-hourly for GFS) and integrated with a two-stage (Heun) step of 5 minutes. A path ends where
@@ -33,6 +37,7 @@ HRRR_PROJ = pyproj.Proj(proj="lcc", lat_1=38.5, lat_2=38.5, lat_0=38.5, lon_0=-9
 LEVELS = {"pbl": ("upbl", "vpbl", "boundary-layer mean wind"), "80": ("u80", "v80", "80 m wind")}
 BACK_HOURS, FWD_HOURS, DT_MIN, DOT_HOURS = 12, 8, 5, 3
 COMPASS = ("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+COMPASS8 = COMPASS[::2]
 
 # (id, model, level, line width, dash pattern); colour comes from the model
 SERIES = [("rrfs_pbl", "rrfs", "pbl", 2.1, "-"),
@@ -40,6 +45,13 @@ SERIES = [("rrfs_pbl", "rrfs", "pbl", 2.1, "-"),
           ("hrrr_80", "hrrr", "80", 1.6, (0, (4.5, 2.2))),
           ("gfs_pbl", "gfs", "pbl", 1.6, (0, (4.5, 2.2)))]
 _HALO = [patheffects.withStroke(linewidth=3.2, foreground="white")]
+
+# the grid of start points across a box: about one point every GRID_KM, between GRID_MIN and GRID_MAX a side
+GRID_KM, GRID_MIN, GRID_MAX = 60.0, 3, 6
+# Three colours tell the bundles of neighbouring boxes apart (they pass the colour checks as a set on the
+# map's land colour). A colour is not the identity of a box: boxes far apart share one.
+BUNDLE_COLORS = ("#257de0", "#f47230", "#00b894")
+BUNDLE_OF = {"ND": 0, "NE": 1, "KS": 2, "TX": 0, "IL": 0, "AR": 1, "SAC": 0, "SJV": 1, "IMP": 2}
 
 
 class Winds:
@@ -166,6 +178,43 @@ def describe(lon, lat, hours: float, dt_min: int = DT_MIN) -> dict:
             "end": [round(float(lon[k]), 2), round(float(lat[k]), 2)], "left_map": bool(done < abs(hours) - 1e-6)}
 
 
+def box_grid(box) -> tuple:
+    """Start points spread evenly over a box (west, east, south, north): the cell centres of an
+    nx by ny grid, so every point stands for the same share of the box. Returns (lon, lat, nx, ny)."""
+    w, e, s, n = box
+    wide = (e - w) * 111.2 * np.cos(np.deg2rad((s + n) / 2))
+    high = (n - s) * 111.2
+    nx = int(np.clip(round(wide / GRID_KM), GRID_MIN, GRID_MAX))
+    ny = int(np.clip(round(high / GRID_KM), GRID_MIN, GRID_MAX))
+    lon, lat = np.meshgrid(w + (np.arange(nx) + 0.5) * (e - w) / nx, s + (np.arange(ny) + 0.5) * (n - s) / ny)
+    return lon.ravel(), lat.ravel(), nx, ny
+
+
+def bundle(lon, lat, hours: float, box, dt_min: int = DT_MIN) -> dict:
+    """Numbers for all the paths of one box. ``lon`` and ``lat`` are shaped (steps + 1, points).
+
+    Distances and directions are those of the far end of each path as seen from its own start
+    point. ``sectors`` counts the paths by the eight compass directions of their far ends, most
+    common first, because one box can hold two flows (a wind shift across it); paths that moved
+    less than 15 km count as ``calm``. ``inside`` counts the paths whose far end still lies in
+    the box: for arriving air that is air which was already over the box at the start, for
+    leaving air it is air that has not left."""
+    recs = [describe(lon[:, p], lat[:, p], hours, dt_min) for p in range(lon.shape[1])]
+    km = np.array([r["km"] for r in recs], float)
+    last = [int(np.where(np.isfinite(lon[:, p]))[0][-1]) for p in range(lon.shape[1])]
+    ends = np.array([[lon[k, p], lat[k, p]] for p, k in enumerate(last)], float)     # not rounded
+    w, e, s, n = box
+    count: dict[str, int] = {}
+    for p in np.where(km >= 15)[0]:
+        d = COMPASS8[int((_bearing(lon[0, p], lat[0, p], ends[p, 0], ends[p, 1]) + 22.5) // 45) % 8]
+        count[d] = count.get(d, 0) + 1
+    sectors = sorted(count.items(), key=lambda kv: (-kv[1], COMPASS8.index(kv[0])))
+    return {"n": len(recs), "km_min": int(km.min()), "km_med": int(round(float(np.median(km)))), "km_max": int(km.max()),
+            "sectors": [[d, c] for d, c in sectors], "calm": int((km < 15).sum()),
+            "inside": int(((ends[:, 0] >= w) & (ends[:, 0] <= e) & (ends[:, 1] >= s) & (ends[:, 1] <= n)).sum()),
+            "left_map": int(sum(r["left_map"] for r in recs))}
+
+
 # -------------------------------------------------------------------- figure
 def _draw(ax, lon, lat, color, lw, ls, arrow: bool, zorder=10):
     step = int(DOT_HOURS * 60 / DT_MIN)
@@ -184,6 +233,7 @@ def _draw(ax, lon, lat, color, lw, ls, arrow: bool, zorder=10):
             j = max(k - 6, 0)
             ax.annotate("", xy=(x[k], y[k]), xytext=(x[j], y[j]), xycoords=M.PC._as_mpl_transform(ax),
                         textcoords=M.PC._as_mpl_transform(ax), zorder=zorder + 2,
+                        annotation_clip=True,
                         arrowprops=dict(arrowstyle="-|>", color=color, lw=0, mutation_scale=7 + 2 * lw, shrinkA=0, shrinkB=0))
 
 
@@ -214,6 +264,60 @@ def figure(dom: Domain, sets: list, arrive: datetime, release: datetime, out: Pa
     return M.save(L.fig, out)
 
 
+def _draw_bundle(ax, lon, lat, color, arrow: bool, zorder=10):
+    """Thin paths of one box, a small dot every DOT_HOURS, and an arrowhead (leaving) or an end dot (arriving)."""
+    step = int(DOT_HOURS * 60 / DT_MIN)
+    tr = M.PC._as_mpl_transform(ax)
+    for p in range(lon.shape[1]):
+        x, y = lon[:, p], lat[:, p]
+        ok = np.isfinite(x)
+        if ok.sum() < 2:
+            continue
+        ax.plot(x[ok], y[ok], transform=M.PC, color=color, lw=1.05, alpha=0.9, zorder=zorder, solid_capstyle="round")
+        k = int(np.where(ok)[0][-1])
+        dots = [i for i in range(step, k, step) if ok[i]]
+        ax.scatter(x[dots], y[dots], s=5.5, c=color, edgecolors="white", linewidths=0.3, transform=M.PC, zorder=zorder + 1)
+        if arrow:
+            j = max(k - 6, 0)
+            ax.annotate("", xy=(x[k], y[k]), xytext=(x[j], y[j]), xycoords=tr, textcoords=tr, zorder=zorder + 2,
+                        annotation_clip=True,
+                        arrowprops=dict(arrowstyle="-|>", color=color, lw=0, mutation_scale=7.5, shrinkA=0, shrinkB=0))
+        else:
+            ax.scatter([x[k]], [y[k]], s=13, c=color, edgecolors="white", linewidths=0.5, transform=M.PC, zorder=zorder + 2)
+    ax.scatter(lon[0], lat[0], s=7, c="white", edgecolors=S.INK, linewidths=0.6, transform=M.PC, zorder=zorder + 3)
+
+
+def grid_figure(dom: Domain, label: str, bundles: dict, arrive: datetime, release: datetime, out: Path) -> Path:
+    """``bundles``: target key -> (back (lon, lat), forward (lon, lat)), all from one wind source ``label``."""
+    L = M.Layout(dom, 2, width=8.4, key_h=0.7)
+    heads = [("Where the air across each box comes from", f"{BACK_HOURS} hours back from {fmt_local(dom, arrive)}"),
+             ("Where the air in each box goes", f"{FWD_HOURS} hours on from {fmt_local(dom, release)}")]
+    for k, ax in enumerate(L.axes):
+        M.base(ax, dom, labels=False, lw=0.8)
+        for t in dom.targets:
+            if t.key in bundles:
+                lon, lat = bundles[t.key][k]
+                _draw_bundle(ax, lon, lat, BUNDLE_COLORS[BUNDLE_OF.get(t.key, 0)], arrow=(k == 1))
+            # the name sits above the box and on top of the paths, which would cover a label inside it
+            ax.annotate(t.key, (t.box[0], t.box[3]), xycoords=M.PC._as_mpl_transform(ax), xytext=(0, 2.5),
+                        textcoords="offset points", ha="left", va="bottom", fontsize=8.5, fontweight="bold",
+                        color=S.INK, zorder=20, path_effects=_HALO)
+        M.tag(ax, heads[k][0], heads[k][1])
+    kx = L.fig.add_axes(L._rect(0.012, 0.976, 0.28, 0.36))
+    kx.set_axis_off()
+    kx.set_xlim(0, 0.976 * L.width)
+    kx.set_ylim(0, 0.36)
+    kx.scatter([0.07], [0.18], s=16, c="white", edgecolors=S.INK, linewidths=0.8)
+    kx.text(0.2, 0.18, "start points, spread evenly over each box", fontsize=8.5, va="center", color=S.INK)
+    x0 = 3.25
+    for i, c in enumerate(BUNDLE_COLORS):
+        kx.plot([x0 + i * 0.2, x0 + i * 0.2 + 0.15], [0.18, 0.18], color=c, lw=1.8, solid_capstyle="round")
+    kx.text(x0 + 0.72, 0.18, f"paths, all from the {label}", fontsize=8.5, va="center", color=S.INK)
+    L.note(f"A dot every {DOT_HOURS} hours. A colour only tells neighbouring boxes apart. One wind level, no vertical motion "
+           "or spreading. Not HYSPLIT.", y_in=0.06)
+    return M.save(L.fig, out)
+
+
 # ---------------------------------------------------------------------- main
 def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
     S.setup()
@@ -224,7 +328,8 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
     block = {"back_hours": BACK_HOURS, "fwd_hours": FWD_HOURS, "domains": {}}
     for dom in BRIEF_DOMAINS:
         info = brief["domains"][dom.key]
-        info["figures"] = [f for f in info["figures"] if not f["id"].startswith("traj_")]
+        info["figures"] = [f for f in info["figures"] if not f["id"].startswith(("traj_", "trajgrid_"))]
+        grids = {t.key: box_grid(t.box) for t in dom.targets}
         winds = {}
         for sid, model, level, lw, ls in SERIES:
             c = man.get("models", {}).get(model, {}).get("cycle")
@@ -265,6 +370,23 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
             info["figures"].append({
                 "id": f"traj_d{day}", "group": "Chemistry", "title": f"Air paths to and from the targets, {label}",
                 "source": "Computed here from " + " and ".join(sorted({winds[s[0]].run.init_label() for s in use})) + " winds",
+                "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{p.name}"})
+            # the grid over each whole box, with the first wind source of the day
+            sid, model, level, lw, ls = use[0]
+            w, bundles = winds[sid], {}
+            rec["grid"] = {"series": {"id": sid, "label": w.label, "run": w.run.init_label()}, "targets": {}}
+            for t in dom.targets:
+                glon, glat, nx, ny = grids[t.key]
+                back = integrate(w, glon, glat, arrive, -BACK_HOURS)
+                fwd = integrate(w, glon, glat, release, FWD_HOURS)
+                bundles[t.key] = (back, fwd)
+                rec["grid"]["targets"][t.key] = {"nx": nx, "ny": ny, "back": bundle(back[0], back[1], -BACK_HOURS, t.box),
+                                                 "fwd": bundle(fwd[0], fwd[1], FWD_HOURS, t.box)}
+            w.forget()
+            p = grid_figure(dom, w.label, bundles, arrive, release, out / dom.key / f"trajgrid_d{day}.png")
+            info["figures"].append({
+                "id": f"trajgrid_d{day}", "group": "Chemistry", "title": f"Air paths across each whole box, {label}",
+                "source": f"Computed here from {w.run.init_label()} winds ({w.level_name})",
                 "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{p.name}"})
             recs[str(day)] = rec
         block["domains"][dom.key] = {"days": recs}
