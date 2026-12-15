@@ -152,8 +152,12 @@ def tempo_seen(dom: Domain, start: datetime) -> datetime:
     return start + timedelta(minutes=55.0 * float(np.clip((-65.0 - dom.lon0) / 60.0, 0, 1)))
 
 
-def tempo_scan(kind: str, slice_id: int, start: datetime, cells: Cells, folder: Path) -> dict:
-    """One hourly scan over BOX, averaged from 0.02 degree onto ``cells``."""
+def tempo_scan(kind: str, start: datetime, cells: Cells, folder: Path) -> dict:
+    """The hourly scan that began at ``start``, over BOX, averaged from 0.02 degree onto ``cells``.
+
+    The service only takes a slice number, and the numbers move down by one each time NASA adds a scan
+    and drops the oldest. So the number is looked up just before the image is asked for and checked
+    again just after; if it moved in between, the image may be the wrong scan and is asked for again."""
     cache = folder / f"tempo_{kind}_{start:%Y%m%d%H%M}_{cells.res}.npz"
     if cache.exists():
         return dict(np.load(cache))
@@ -161,9 +165,21 @@ def tempo_scan(kind: str, slice_id: int, start: datetime, cells: Cells, folder: 
 
     w, e, s, n = BOX
     nx, ny = int(round((e - w) / TEMPO_RES)), int(round((n - s) / TEMPO_RES))
-    q = {"bbox": f"{w},{s},{e},{n}", "bboxSR": 4326, "imageSR": 4326, "size": f"{nx},{ny}", "format": "tiff",
-         "pixelType": "F32", "interpolation": "RSP_NearestNeighbor", "sliceId": slice_id, "f": "image"}
-    raw = fetch.http_get(TEMPO[kind] + "/exportImage?" + urlencode(q), tries=4, timeout=300)
+    number = lambda: next((i for i, t in tempo_slices(kind) if abs((t - start).total_seconds()) < 1), None)
+    raw = None
+    for _ in range(3):
+        slice_id = number()
+        if slice_id is None:
+            raise RuntimeError(f"TEMPO service no longer holds the scan from {start:%H:%MZ %-d %b}")
+        q = {"bbox": f"{w},{s},{e},{n}", "bboxSR": 4326, "imageSR": 4326, "size": f"{nx},{ny}", "format": "tiff",
+             "pixelType": "F32", "interpolation": "RSP_NearestNeighbor", "sliceId": slice_id, "f": "image"}
+        got = fetch.http_get(TEMPO[kind] + "/exportImage?" + urlencode(q), tries=4, timeout=300)
+        if number() == slice_id:
+            raw = got
+            break
+        print(f"satcheck: TEMPO slice numbers moved while reading the {start:%H:%MZ} scan, reading it again")
+    if raw is None:
+        raise RuntimeError("TEMPO slice numbers kept moving")
     if raw[:2] not in (b"II", b"MM"):
         raise RuntimeError(f"TEMPO service did not return an image: {raw[:120]!r}")
     a = np.array(Image.open(io.BytesIO(raw)), "f4")[::-1]          # rows south to north
@@ -716,9 +732,9 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
             # the TEMPO scan that reaches the region nearest the pass
             te = te_start = None
             if slices[kind]:
-                sid, te_start = min(slices[kind], key=lambda s: abs((tempo_seen(dom, s[1]) - when).total_seconds()))
+                _, te_start = min(slices[kind], key=lambda s: abs((tempo_seen(dom, s[1]) - when).total_seconds()))
                 if abs((tempo_seen(dom, te_start) - when).total_seconds()) <= 5400:
-                    te = _try(tempo_scan, kind, sid, te_start, c, folder)
+                    te = _try(tempo_scan, kind, te_start, c, folder)
             te_seen = te["share"] >= 0.5 if te is not None else None
             cf_c = c.nearest(cf["lat"], cf["lon"], cf[kind]) if cf else None
             ca_c = c.nearest(ca["lat"], ca["lon"], ca[kind]) if ca and kind in ca else None
