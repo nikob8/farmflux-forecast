@@ -24,7 +24,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 80      # a normal build takes about 35 minutes; a throttled ECMWF bucket or a slow CAMS queue can add 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
