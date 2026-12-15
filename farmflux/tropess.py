@@ -209,9 +209,13 @@ def soundings(path: Path, box=BOX) -> dict:
 
 
 # ------------------------------------------------------- a copy that fits in a log
-def pack(day: datetime) -> bool:
-    """Print the lower-48 soundings to the log as text, for a machine that cannot log in. Floats keep
-    four significant digits, which is far below the retrieval error."""
+SLIM = ("latitude", "longitude", "time", "col", "col_error", "surf_pres", "day_night_flag", "land_flag")
+
+
+def pack(day: datetime, slim: bool = False) -> bool:
+    """Print the lower-48 soundings of one day to the log as text, for a machine that cannot log in.
+    Floats keep four significant digits, which is far below the retrieval error. ``slim`` leaves
+    out the profiles and keeps the columns, places and times."""
     path = day_file(day)
     if path is None:
         print(f"tropess pack: no file for {day:%Y%m%d}")
@@ -219,6 +223,8 @@ def pack(day: datetime) -> bool:
     d = soundings(path)
     small = {}
     for k, a in d.items():
+        if slim and k not in SLIM:
+            continue
         if a.dtype.kind == "f" and k not in ("latitude", "longitude", "time"):
             a = a.astype("f8")
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -228,33 +234,65 @@ def pack(day: datetime) -> bool:
     small["source_file"] = np.array(path.name)
     buf = io.BytesIO()
     np.savez_compressed(buf, **small)
-    raw = buf.getvalue()
-    text = base64.b64encode(raw).decode()
-    print(f"tropess pack: {len(d['latitude'])} soundings in the lower 48, {len(raw) / 1e3:.0f} kB")
-    print(f"{PACK_MARK} BEGIN {day:%Y%m%d} {len(raw)}")
-    for k in range(0, len(text), 120):
-        print(text[k:k + 120])
-    print(f"{PACK_MARK} END")
+    print(f"tropess pack: {day:%Y%m%d}, {len(d['latitude'])} soundings in the lower 48")
+    print_block(PACK_MARK, f"{day:%Y%m%d}", buf.getvalue())
     return True
 
 
-def unpack(log: Path) -> Path | None:
+def print_block(mark: str, label: str, raw: bytes) -> None:
+    text = base64.b64encode(raw).decode()
+    print(f"{mark} BEGIN {label} {len(raw)}")
+    for k in range(0, len(text), 120):
+        print(text[k:k + 120])
+    print(f"{mark} END")
+
+
+def read_blocks(log: Path, mark: str) -> list[tuple[str, bytes]]:
+    """Every block printed by ``print_block`` under ``mark``: (label, bytes). A block whose size
+    does not match what its first line says is left out."""
     lines = [re.sub(r"^\S*\d{4}-\d\d-\d\dT[\d:.]+Z ", "", ln).strip() for ln in log.read_text(errors="replace").splitlines()]
-    try:
-        a = next(k for k, ln in enumerate(lines) if ln.startswith(PACK_MARK + " BEGIN"))
-        b = next(k for k, ln in enumerate(lines) if ln.startswith(PACK_MARK + " END") and k > a)
-    except StopIteration:
+    out, k = [], 0
+    while k < len(lines):
+        if lines[k].startswith(mark + " BEGIN"):
+            end = next((j for j in range(k + 1, len(lines)) if lines[j].startswith(mark + " END")), None)
+            head = lines[k].split()
+            if end is None or len(head) != 4:
+                break
+            try:
+                raw = base64.b64decode("".join(lines[k + 1:end]))
+            except ValueError:
+                raw = b""
+            if len(raw) == int(head[3]):
+                out.append((head[2], raw))
+            else:
+                print(f"unpack: block {head[2]} has {len(raw)} bytes, {head[3]} expected, so it is not used")
+            k = end
+        k += 1
+    return out
+
+
+def unpack(log: Path) -> list[Path]:
+    """Write every day of soundings found in a saved log to data/tropess/<day>/soundings.npz."""
+    done = []
+    for day, raw in read_blocks(log, PACK_MARK):
+        if not re.fullmatch(r"\d{8}", day):
+            continue
+        path = DIR / day / SOUNDINGS
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+        done.append(path)
+    if not done:
         print("tropess unpack: no packed soundings in this log")
-        return None
-    _, _, day, size = lines[a].split()
-    raw = base64.b64decode("".join(lines[a + 1:b]))
-    if len(raw) != int(size) or not re.fullmatch(r"\d{8}", day):
-        print(f"tropess unpack: {len(raw)} bytes read, {size} expected, so the copy is not used")
-        return None
-    path = DIR / day / SOUNDINGS
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(raw)
-    return path
+    return done
+
+
+def days_on_disk() -> list[datetime]:
+    """Days with a downloaded file or a copy read back from a log, oldest first."""
+    out = []
+    for p in sorted(DIR.glob("2???????")):
+        if p.is_dir() and (any(p.glob("TROPESS_*.nc")) or (p / SOUNDINGS).exists()):
+            out.append(datetime.strptime(p.name, "%Y%m%d").replace(tzinfo=UTC))
+    return out
 
 
 def load(day: datetime) -> dict | None:
@@ -288,9 +326,10 @@ def main(argv: list[str]) -> int:
             print(f"  {k}  {days[k]}  ({(now - datetime.strptime(k, '%Y%m%d').replace(tzinfo=UTC) - timedelta(days=1)).days} days old)")
         return 0 if days else 1
     if argv[0] == "unpack":
-        p = unpack(Path(argv[1]))
-        print(f"wrote {p}" if p else "nothing written")
-        return 0 if p else 1
+        done = unpack(Path(argv[1]))
+        for p in done:
+            print(f"wrote {p}")
+        return 0 if done else 1
     if argv[0] == "fetch":
         try:
             return 0 if fetch_day(day) else 1
@@ -298,11 +337,11 @@ def main(argv: list[str]) -> int:
             print(f"tropess: {e}")
             return 1
     if day is None:
-        got = sorted(p.name for p in DIR.glob("2*") if day_file(datetime.strptime(p.name, "%Y%m%d")))
+        got = [d for d in days_on_disk() if day_file(d)]
         if not got:
             print("tropess: nothing downloaded yet")
             return 1
-        day = datetime.strptime(got[-1], "%Y%m%d").replace(tzinfo=UTC)
+        day = got[-1]
     if argv[0] == "describe":
         path = day_file(day)
         if path is None:
