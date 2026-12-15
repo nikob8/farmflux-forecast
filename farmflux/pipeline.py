@@ -34,7 +34,9 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
     def note(key, cyc, hours, status):
         bad = [s for s in status if "ERROR" in s or "MISSING" in s]
         man["models"][key] = {
-            "cycle": cyc.strftime("%Y-%m-%d %HZ") if cyc else None,
+            # no cycle when nothing arrived, so pages do not list a run they have no data from
+            "cycle": cyc.strftime("%Y-%m-%d %HZ") if cyc and len(bad) < len(status) else None,
+            "wanted": cyc.strftime("%Y-%m-%d %HZ") if cyc else None,
             "hours": [min(hours), max(hours)] if hours else None,
             "ok": len(status) - len(bad), "failed": len(bad),
         }
