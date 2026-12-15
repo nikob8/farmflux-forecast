@@ -20,7 +20,7 @@ for the early-afternoon TROPOMI pass of one day:
 * GEOS-CF (NASA): tropospheric columns, the mean of the hour that holds the pass. From the newest
   forecast when it covers that hour, otherwise from the analysis series.
 * CAMS (ECMWF): formaldehyde as the total column. CAMS has no tropospheric NO2 column, so its
-  whole-atmosphere column is used with the part above 200 hPa taken off; that part comes from
+  whole-atmosphere column is used with the part above 200 hPa taken off; that part is summed from
   CAMS's own NO2 on pressure levels (see ``cams_columns``). Needs the ADS key.
 
 The satellite columns are used as delivered: no averaging kernels are applied to the models.
@@ -65,7 +65,9 @@ CF = "https://opendap.nccs.nasa.gov/dods/gmao/geos-cf/v2/{kind}/xgc_tavg_1hr_glo
 CF_NAMES = {"no2": "tropcol_no2", "hcho": "tropcol_hcho"}
 
 CAMS_SINGLE = ["total_column_formaldehyde", "surface_pressure", "total_column_nitrogen_dioxide"]
-CAMS_LEVELS = ["1000", "950", "925", "900", "850", "800", "700", "600", "500", "400", "300", "250", "200"]
+CAMS_LEVELS = ["1000", "950", "925", "900", "850", "800", "700", "600", "500", "400", "300", "250", "200",
+               "150", "100", "70", "50", "30", "20", "10", "7", "5", "3", "2", "1"]           # hPa
+TROP_TOP = 20000.0                               # Pa: what lies above this level counts as stratosphere
 CAMS_LEADS = ["15", "18", "21", "24"]
 CAMS_FILE = "cams_columns.npz"
 PACK_MARK = "FARMFLUX-SATCHECK-CAMS"
@@ -415,12 +417,15 @@ def no2_column(q_levels, levels_pa, q_surface, p_surface):
     return mass * AVOGADRO / M_NO2 / 1e4 / 1e15
 
 
-def wide_median(a, half_y: int, half_x: int):
-    """Running median of (time, lat, lon) over a window that is wide in longitude."""
-    from numpy.lib.stride_tricks import sliding_window_view
-
-    p = np.pad(a, ((0, 0), (half_y, half_y), (half_x, half_x)), mode="edge")
-    return np.nanmedian(sliding_window_view(p, (2 * half_y + 1, 2 * half_x + 1), axis=(1, 2)), axis=(-2, -1))
+def no2_above(q_levels, levels_pa, floor_pa: float = TROP_TOP):
+    """NO2 above ``floor_pa`` in 10^15 molecules per cm2, summed over the pressure levels from there to the
+    top one, with the top level's mixing ratio carried on to the top of the atmosphere."""
+    lev = np.asarray(levels_pa, "f8")
+    keep = np.where(lev <= floor_pa + 1.0)[0]
+    order = keep[np.argsort(-lev[keep])]
+    p, q = lev[order], np.asarray(q_levels, "f8")[:, order]
+    mass = (0.5 * (q[:, :-1] + q[:, 1:]) * (p[:-1] - p[1:])[None, :, None, None]).sum(axis=1) + q[:, -1] * p[-1]
+    return mass / G0 * AVOGADRO / M_NO2 / 1e4 / 1e15
 
 
 def cams_columns(folder: Path) -> dict | None:
@@ -442,29 +447,28 @@ def cams_columns(folder: Path) -> dict | None:
         same = q is not None and qs is not None and q.shape[0] == sp.shape[0] and q.shape[-2:] == sp.shape[-2:]
         if same and plev["levels"] is not None:
             lev = plev["levels"] * (100.0 if plev["levels"].max() < 2000 else 1.0)
-            summed = no2_column(q, lev, qs.reshape(sp.shape), sp)
-            out["top_hpa"] = np.array(lev.min() / 100.0)
-            # The sum is exact only as far as 13 levels follow the profile: where the lowest few hundred
-            # metres are very polluted it can be off by a fifth. CAMS's own whole-atmosphere column has no
-            # such error. Their difference is what lies above the top level, the stratosphere, which is
-            # smooth; so take its running median over 20 degrees of longitude, where clean cells outnumber
-            # polluted ones, and subtract that from the whole column.
+            low = lev >= TROP_TOP - 1.0
+            summed = no2_column(q[:, low], lev[low], qs.reshape(sp.shape), sp)
+            out["top_hpa"] = np.array(TROP_TOP / 100.0)
+            # The sum from the ground up is only as good as 13 levels follow the profile: where the lowest
+            # few hundred metres are very polluted it can be off by a fifth. CAMS's own whole-atmosphere
+            # column has no such error, and NO2 above 200 hPa changes smoothly with height, so a sum over
+            # levels is accurate there. The column used is therefore the whole one minus the part above.
             whole = _pick(single, "total column nitrogen dioxide", "tcno2")
-            if whole is not None:
+            high = lev <= TROP_TOP + 1.0
+            if whole is not None and high.sum() >= 8 and lev.min() <= 1000.0:
                 whole = whole * AVOGADRO / M_NO2 / 1e4 / 1e15
-                step = float(abs(out["lon"][1] - out["lon"][0]))
-                above = wide_median(whole - summed, max(1, int(round(1.2 / step))), max(2, int(round(10.0 / step))))
-                # Where pollution covers the whole window the median is no longer clean air. The stratosphere
-                # differs little along a latitude circle, so keep it within half a unit of the row's median.
-                row = np.nanmedian(whole - summed, axis=2, keepdims=True)
-                above = np.clip(above, row - 0.5, row + 0.5)
+                above = no2_above(q, lev)
                 out["no2"], out["no2_how"] = (whole - above).astype("f4"), np.array("whole")
                 d = out["no2"] - summed
-                print(f"NO2 above {lev.min() / 100:.0f} hPa: raw difference median {np.nanmedian(whole - summed):.2f} "
-                      f"(lowest {np.nanmin(whole - summed):.2f}, highest {np.nanmax(whole - summed):.2f}); "
-                      f"smoothed {np.nanmin(above):.2f} to {np.nanmax(above):.2f} x 1e15 molecules per cm2")
-                print("whole column minus that part, against the plain sum: percentiles 1, 10, 50, 90, 99 of the "
-                      "difference " + ", ".join(f"{v:.2f}" for v in np.nanpercentile(d, [1, 10, 50, 90, 99])))
+                print(f"NO2 above {TROP_TOP / 100:.0f} hPa, summed over {int(high.sum())} levels: {np.nanmin(above):.2f} to "
+                      f"{np.nanmax(above):.2f}, median {np.nanmedian(above):.2f} x 1e15 molecules per cm2")
+                print("whole column minus that part, against the sum from the ground up: percentiles 1, 10, 50, 90, 99 of "
+                      "the difference " + ", ".join(f"{v:.2f}" for v in np.nanpercentile(d, [1, 10, 50, 90, 99])))
+                for k, t in enumerate(out["times"]):
+                    print(f"   {datetime.fromtimestamp(float(t), UTC):%d %HZ}: above median {np.nanmedian(above[k]):.2f}, "
+                          f"difference median {np.nanmedian(d[k]):.2f}, 10th and 90th percentile "
+                          f"{np.nanpercentile(d[k], 10):.2f} and {np.nanpercentile(d[k], 90):.2f}")
             else:
                 out["no2"], out["no2_how"] = summed.astype("f4"), np.array("sum")
         else:
