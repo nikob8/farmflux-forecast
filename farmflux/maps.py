@@ -103,7 +103,10 @@ def draw_targets(ax, dom: Domain, labels=True, lw=1.0, color=S.INK):
     for name, lon, lat in dom.airports:
         ax.plot(lon, lat, marker="^", ms=5, mfc=S.INK, mec="white", mew=0.8, transform=PC, zorder=8)
         if labels:
-            ax.text(lon, lat, f"  {name}", transform=PC, fontsize=7, color=S.INK, va="center", zorder=8,
+            # two airports close together: the northern label goes up, the southern one down
+            near = [la for n, lo, la in dom.airports if n != name and abs(lo - lon) < 0.9 and abs(la - lat) < 0.4]
+            va = "center" if not near else ("bottom" if lat >= near[0] else "top")
+            ax.text(lon, lat, f"  {name}", transform=PC, fontsize=7, color=S.INK, va=va, zorder=8,
                     path_effects=_HALO)
 
 

@@ -101,6 +101,17 @@ function statusCell(cat, text, soft, split, extra = {}) {
   return { text: text + (split ? "?" : ""), options: { fill: { color: fill }, color: soft ? HEX.dk1 : textOn(cat), bold: !soft, align: "center", valign: "middle", margin: 0, ...extra } };
 }
 
+// flight categories use the colours of US aviation charts, not the stoplight colours
+const FC_HEX = { VFR: "2E9E44", MVFR: "2F6FDE", IFR: "D8433B", LIFR: "C026D3" };
+function fcCell(cat, text) {
+  return { text, options: { fill: { color: cat ? FC_HEX[cat] : HEX.lt2 }, color: cat ? "FFFFFF" : HEX.accent6, bold: !!cat, fontSize: 11, align: "center", valign: "middle", margin: 0 } };
+}
+// icing cells are tinted like the icing maps: darker blue is a higher chance or share
+function iceCell(v, text) {
+  const k = v == null || v < 5 ? 0 : v < 30 ? 1 : v < 60 ? 2 : 3;
+  return { text, options: { fill: { color: [HEX.lt2, "D7E5F7", "9DBFE8", "3F7FD0"][k] }, color: k === 3 ? "FFFFFF" : HEX.dk1, bold: k >= 2, fontSize: 11, align: "center", valign: "middle", margin: 0 } };
+}
+
 let section = null;
 function newSlide(master, sec) {
   if (sec !== section) { pres.addSection({ title: sec }); section = sec; }
@@ -114,8 +125,7 @@ function divider(sec, title, sub) {
 }
 
 // mini stoplight table beside a map: the same colours as the main table
-function sideTable(slide, y, title, rows) {
-  const x = 11.2, w = W - MX - x;
+function sideTable(slide, y, title, rows, x = 11.2, w = W - MX - x) {
   const body = [[{ text: title, options: { colspan: 2, bold: true, fontSize: 11, color: HEX.dk1, fill: { color: "FFFFFF" }, align: "left", valign: "bottom", margin: [0, 0, 0.04, 0] } }]];
   for (const r of rows) {
     body.push([
@@ -133,11 +143,11 @@ async function figureSlide(sec, fig, opts = {}) {
   s.addText(fig.source || "", { placeholder: "source" });
   const img = await image(fig.file);
   const side = opts.side;
-  const box = { x: MX, y: 1.25, w: side ? 10.5 : W - 2 * MX, h: 5.65 };
+  const box = { x: MX, y: 1.25, w: opts.figW || (side ? 10.5 : W - 2 * MX), h: 5.65 };
   const pos = fit(img, box);
   if (!side) pos.x += (box.w - pos.w) / 2;
   s.addImage({ data: img.data, ...pos, altText: fig.title, objectName: fig.id || "figure" });
-  if (side) side(s);
+  if (side) side(s, pos);
   const cap = opts.caption !== undefined ? opts.caption : fig.note;
   if (cap && pos.y + pos.h + 0.5 <= 6.95) {
     s.addText(cap, { x: MX, y: pos.y + pos.h + 0.12, w: side ? 10.5 : W - 2 * MX, h: 0.4, fontSize: 14, color: C.accent6, align: "left", valign: "top", margin: 0, isTextBox: true, objectName: "Caption" });
@@ -279,6 +289,49 @@ const sides = {
     s.addTable(body, { x, y: 1.25, w, colW: [0.55, cw, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), border: border(1.5), objectName: `Draft row for ${t.key}` });
     s.addText("P precipitation share (%), C low cloud (%), W wind (m/s). Lighter cells come from global models.", { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.12, w, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Draft row key" });
   },
+  // current conditions: station reports in each box, then the base airports, in the space beside the maps
+  now: (dom) => (s, pos) => {
+    const cd = brief.current.domains[dom.key];
+    const x = pos.x + pos.w + 0.35, w = W - MX - x;
+    const hd = (t, al = "center") => ({ text: t, options: { bold: true, fontSize: 11, color: HEX.accent6, fill: { color: "FFFFFF" }, align: al, valign: "bottom", margin: 0 } });
+    const plain = (t) => ({ text: t, options: { fontSize: 11, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "center", valign: "middle", margin: 0 } });
+    const body = [[hd("Box", "left"), hd("Lowest category"), hd("Stations"), hd("Lowest ceiling"), hd("Lowest visibility")]];
+    for (const t of dom.targets) {
+      const v = (cd.targets || {})[t.key];
+      const key = { text: t.key, options: { bold: true, fontSize: 12, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.08] } };
+      if (!v || !v.n) { body.push([key, { text: "no reporting station", options: { colspan: 4, fontSize: 11, color: HEX.accent6, fill: { color: HEX.lt2 }, align: "center", valign: "middle", margin: 0 } }]); continue; }
+      body.push([key, fcCell(v.worst, v.worst), plain(`${v.counts[v.worst]} of ${v.n}`),
+        plain(v.lowest_ceiling_ft == null ? "none" : `${Math.round(v.lowest_ceiling_ft).toLocaleString()} ft`), plain(v.min_vis_mi == null ? "–" : `${v.min_vis_mi} mi`)]);
+    }
+    const cw = (w - 0.62) / 4;
+    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw, cw, cw], rowH: [0.5].concat(body.slice(1).map(() => 0.32)), border: border(1.5), objectName: "Station reports by target" });
+    let y = 1.25 + 0.5 + (body.length - 1) * 0.32 + 0.2;
+    const lines = [{ text: "Stations counts the reports in the box at the lowest category. Dots on the map: green VFR, blue MVFR, red IFR, magenta LIFR.", options: { color: HEX.accent6, fontSize: 11, breakLine: true } }];
+    for (const a of cd.airports || []) {
+      lines.push({ text: " ", options: { fontSize: 6, breakLine: true } });
+      lines.push({ text: `${a.id} at ${a.time}`, options: { bold: true, breakLine: true } });
+      lines.push({ text: a.text, options: { breakLine: true } });
+    }
+    s.addText(lines, { x, y, w, h: 6.9 - y, fontSize: 13, color: C.text1, valign: "top", margin: 0, isTextBox: true, objectName: "Station notes" });
+  },
+  // official icing forecast: highest chance in each box, low and high layers
+  icingNow: (dom) => (s) => {
+    const tg = ((brief.icing.domains[dom.key] || {}).now || {}).targets || {};
+    const pick = (rows, a, b) => { const r = (rows || []).slice(a, b).filter((x) => x.prob != null); return r.length ? r.reduce((m, x) => (x.prob > m.prob ? x : m)) : null; };
+    const cell = (r) => (r ? iceCell(r.prob, r.prob < 5 ? "none" : `${r0(r.prob)}% ${({ none: "", moderate: "mod." })[r.severity] ?? r.severity}`.trim()) : iceCell(null, "–"));
+    let y = sideTable(s, 1.25, "Below 8,000 ft", dom.targets.map((t) => ({ key: t.key, cell: cell(pick(tg[t.key], 0, 2)) })));
+    y = sideTable(s, y, "8,000 to 22,000 ft", dom.targets.map((t) => ({ key: t.key, cell: cell(pick(tg[t.key], 2, 4)) })));
+    s.addText("Highest chance of icing anywhere in the box, with the worst severity forecast there (mod. is moderate).", { x: 11.2, y, w: W - MX - 11.2, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Icing key" });
+  },
+  // RRFS estimate: share of each box with supercooled water
+  icing: (dom, day) => (s) => {
+    const tg = (((brief.icing.domains[dom.key] || {}).days || {})[String(day)] || {}).targets || {};
+    const pick = (rows, a, b) => { const r = (rows || []).slice(a, b).filter((x) => x.share != null); return r.length ? Math.max(...r.map((x) => x.share)) : null; };
+    const cell = (v) => (v == null ? iceCell(null, "–") : iceCell(v, v < 1 ? "none" : `${r0(v)}%`));
+    let y = sideTable(s, 1.25, "Below 8,000 ft", dom.targets.map((t) => ({ key: t.key, cell: cell(pick(tg[t.key], 0, 2)) })));
+    y = sideTable(s, y, "8,000 to 22,000 ft", dom.targets.map((t) => ({ key: t.key, cell: cell(pick(tg[t.key], 2, 4)) })));
+    s.addText("Share of the box with supercooled water of 0.05 g/m³ or more at 1 pm.", { x: 11.2, y, w: W - MX - 11.2, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Icing key" });
+  },
   refs: (dom, day) => (s) => {
     const cs = cellsFor(dom, day);
     let y = sideTable(s, 1.25, "Precip chance, %", cs.map(({ t, c }) => ({ key: t.key, cell: statusCell(c.P.cat, r0(c.P.refs), false, false) })));
@@ -357,6 +410,26 @@ const sides = {
     s.addNotes("Images are NOAA products downloaded when the deck was built. Check their issue times on the charts.");
   }
 
+  // current conditions: present when farmflux.current and farmflux.icing have run
+  const cur = brief.current;
+  // a box counts as low when at least two stations, and 15% of them, report IFR or LIFR;
+  // as marginal when at least two, and 25%, report MVFR or worse. One odd station does not make the title.
+  const nowTitle = (dom) => {
+    const tg = (cur.domains[dom.key] || {}).targets || {};
+    const share = (t, cats, need) => { const v = tg[t.key]; if (!v || !v.n) return false; const k = cats.reduce((a, c) => a + (v.counts[c] || 0), 0); return k >= 2 && k >= need * v.n; };
+    const low = dom.targets.filter((t) => share(t, ["IFR", "LIFR"], 0.15));
+    const mid = dom.targets.filter((t) => !low.includes(t) && share(t, ["MVFR", "IFR", "LIFR"], 0.25));
+    const list = (a) => a.map((t) => t.key).join(", ").replace(/, ([^,]*)$/, " and $1");
+    if (low.length) return `Now: low ceilings or visibility in ${list(low)}` + (mid.length ? `, marginal in ${list(mid)}` : "");
+    if (mid.length) return `Now: marginal flight conditions in ${list(mid)}`;
+    return "Now: VFR at nearly every station in the target boxes";
+  };
+  if (cur && F(mw, "now")) {
+    await figureSlide("Now", F(mw, "now"), { title: nowTitle(mw), side: sides.now(mw), caption: "", figW: 8.2 });
+    if (F(mw, "satloop")) await figureSlide("Now", F(mw, "satloop"), { title: "Satellite over the past three hours", caption: "Target boxes and base airports are marked on every frame." });
+    if (brief.icing && F(mw, "icing_now")) await figureSlide("Now", F(mw, "icing_now"), { title: `Icing by altitude now, ${brief.icing.domains.midwest.now.label.replace(/^\w+ \d+ \w+, /, "")}`, side: sides.icingNow(mw), caption: "" });
+  }
+
   // day sections
   for (const day of [1, 2, 3]) {
     const d = mw.days[day - 1], sec = `Day ${day}`;
@@ -366,6 +439,7 @@ const sides = {
     await figureSlide(sec, f("clouds"), { side: sides.clouds(mw, day), title: `Day ${day}: low cloud and precipitation` });
     if (f("ceiling")) await figureSlide(sec, f("ceiling"), { side: sides.ceiling(mw, day), title: `Day ${day}: cloud ceilings` });
     if (f("pbl")) await figureSlide(sec, f("pbl"), { side: sides.pbl(mw, day), title: `Day ${day}: boundary layer height and wind` });
+    if (day === 1 && brief.icing && f("icing")) await figureSlide(sec, f("icing"), { side: sides.icing(mw, day), title: `Day ${day} at 1 pm: possible icing by altitude`, caption: "" });
     if (day === 1 && F(mw, "compare_d1")) await figureSlide(sec, F(mw, "compare_d1"), { title: "Day 1 at 1 pm: do the models agree?" });
     if (f("refs")) await figureSlide(sec, f("refs"), { side: sides.refs(mw, day), title: `Day ${day}: precipitation and low-ceiling chances` });
   }
@@ -391,6 +465,7 @@ const sides = {
   if (ca) {
     divider("California", "California", ca.days[0].headline);
     stoplightSlide("California", ca);
+    if (cur && F(ca, "now")) await figureSlide("California", F(ca, "now"), { title: nowTitle(ca).replace("Now:", "California now:"), side: sides.now(ca), caption: "", figW: 8.2 });
     if (F(ca, "flyable")) await figureSlide("California", F(ca, "flyable"), { title: "California: hours that meet the draft criteria", caption: "Calm air in the valleys fails the 2 m/s wind minimum on most of these days. That threshold deserves a second look for California." });
     if (F(ca, "clouds_d1")) await figureSlide("California", F(ca, "clouds_d1"), { side: sides.clouds(ca, 1), title: "California Day 1: low cloud and precipitation", caption: "" });
     if (F(ca, "pbl_d1")) await figureSlide("California", F(ca, "pbl_d1"), { side: sides.pbl(ca, 1), title: "California Day 1: boundary layer and wind", caption: "" });
@@ -398,7 +473,7 @@ const sides = {
 
   // method
   s = newSlide("CONTENT", "Method");
-  s.addText("How this draft was made, and what to check", { placeholder: "title" });
+  s.addText("How the draft table is made", { placeholder: "title" });
   s.addText("Thresholds are starting proposals", { placeholder: "source" });
   const th = brief.thresholds;
   const mrows = [
@@ -410,18 +485,41 @@ const sides = {
     ["S", "Soil temperature and water near 5 cm, and precipitation before the window", `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more`, `dry: soil water under ${th.s_dry}`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   s.addTable(mrows, { x: MX, y: 1.3, w: W - 2 * MX, colW: [1.05, 3.95, 2.45, 2.45, 2.433], fontSize: 12, color: HEX.dk1, valign: "middle", border: { type: "solid", pt: 1, color: "D9DEE5" }, objectName: "Draft thresholds" });
-  s.addText([
-    { text: "Sources by day", options: { bold: true, breakLine: true } },
-    { text: "Day 1 uses HRRR and RRFS together, with REFS ensemble probabilities. Days 2 and 3 use RRFS, with REFS through 60 hours.", options: { bullet: true, breakLine: true } },
-    { text: "Days 4 and 5 use the vote of GFS, ECMWF IFS, ECMWF AIFS and AIGFS at 0.25 degrees, drawn lighter.", options: { bullet: true, breakLine: true } },
-    { text: "Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent. The table does not yet tell them apart.", options: { bullet: true, breakLine: true } },
-    { text: "Target boxes are placeholders until the Midwest flight plans arrive.", options: { bullet: true, breakLine: true } },
-    { text: "The fair-weather cumulus flag is a first guess: low cloud between 8 and 55 percent with bases near the boundary-layer top and no precipitation.", options: { bullet: true } },
-  ], { x: MX, y: 4.55, w: W - 2 * MX, h: 2.3, fontSize: 14, color: C.text1, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true, objectName: "Method notes" });
+  s.addText("These limits are a first draft to tune with the flight scientists. The day's headline counts P, C and W. S is shown beside them and does not change the headline yet.",
+    { x: MX, y: 4.9, w: W - 2 * MX, h: 0.8, fontSize: 14, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Threshold note" });
+
+  s = newSlide("CONTENT", "Method");
+  s.addText("Where each part of the briefing comes from", { placeholder: "title" });
+  s.addText("Sources and known limits", { placeholder: "source" });
+  const colw = (W - 2 * MX - 0.5) / 2;
+  const card = (x, head, items) => {
+    s.addShape(pres.ShapeType.roundRect, { x, y: 1.3, w: colw, h: 4.9, fill: { color: HEX.lt2 }, line: { color: HEX.lt2, width: 0 }, rectRadius: 0.08, objectName: `Card ${head}` });
+    s.addText([{ text: head, options: { bold: true, fontSize: 18, breakLine: true } }].concat(items.map((t, i) => ({ text: t, options: { bullet: true, breakLine: i < items.length - 1 } }))),
+      { x: x + 0.3, y: 1.5, w: colw - 0.6, h: 4.5, fontSize: 14, color: C.text1, valign: "top", margin: 0, paraSpaceAfter: 6, isTextBox: true, objectName: `Notes ${head}` });
+  };
+  card(MX, "Forecast table and maps", [
+    "Day 1 uses HRRR and RRFS together, with REFS ensemble probabilities. Days 2 and 3 use RRFS, with REFS through 60 hours.",
+    "Days 4 and 5 use the vote of GFS, ECMWF IFS, ECMWF AIFS and AIGFS at 0.25 degrees, drawn lighter.",
+    "Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent. The table does not yet tell them apart.",
+    "Target boxes are placeholders until the Midwest flight plans arrive.",
+    "The fair-weather cumulus flag is a first guess: low cloud between 8 and 55 percent with bases near the boundary-layer top and no precipitation.",
+  ]);
+  card(MX + colw + 0.5, "Current conditions and icing", [
+    "Station flight categories are worked out from METAR ceiling and visibility, taken from the Iowa Environmental Mesonet. Reports older than 80 minutes are left out.",
+    "Satellite images are GOES-19 (Midwest) and GOES-18 (California) from NOAA on AWS: true colour by day, infrared at night.",
+    "Flight-day icing is NOAA's operational in-flight icing forecast: every 500 ft, a new run each hour, out to 18 hours.",
+    "Icing on Days 1 to 3 is an estimate made here from RRFS cloud water below freezing. It shows where icing is possible and is not an official icing forecast.",
+    "The Now slides are a snapshot from the time printed on them.",
+  ]);
 
   // backup
   divider("Backup", "Backup", "Numbers behind the table, remaining targets and extra maps");
   for (const d of mw.days.slice(0, 3)) numbersSlide("Backup", mw, d);
+  if (brief.icing) for (const day of [2, 3]) { const f = F(mw, `icing_d${day}`); if (f) await figureSlide("Backup", f, { side: sides.icing(mw, day), title: `Day ${day} at 1 pm: possible icing by altitude`, caption: "" }); }
+  if (cur && ca) {
+    if (F(ca, "satloop")) await figureSlide("Backup", F(ca, "satloop"), { title: "California: satellite over the past three hours", caption: "" });
+    if (brief.icing && F(ca, "icing_now")) await figureSlide("Backup", F(ca, "icing_now"), { title: `California icing by altitude, ${brief.icing.domains.california.now.label.replace(/^\w+ \d+ \w+, /, "")}`, side: sides.icingNow(ca), caption: "" });
+  }
   for (const t of mw.targets.filter((t) => t.priority !== 1)) { const f = F(mw, `meteogram_${t.key}`); if (f) await figureSlide("Backup", f, { title: `${t.name}: hour by hour to Day 3`, caption: "", side: sides.target(mw, t) }); }
   for (const t of (ca ? ca.targets : [])) { const f = F(ca, `meteogram_${t.key}`); if (f) await figureSlide("Backup", f, { title: `${t.name}: hour by hour to Day 3`, caption: "", side: sides.target(ca, t) }); }
 

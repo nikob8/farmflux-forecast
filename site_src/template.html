@@ -109,7 +109,7 @@ footer { color: var(--muted); font-size: 12.5px; padding: 0 0 40px; }
       <span class="draft">Automated draft · prototype</span>
     </div>
     <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#overview">Overview</a><a href="#maps">Maps</a><a href="#targets">Targets</a>
+      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#targets">Targets</a>
       <a href="#outlook">Days 4 to 6</a><a href="#links">Links</a><a href="#method">Method</a>
     </nav>
   </div>
@@ -139,6 +139,7 @@ const MODEL = { rrfs: "RRFS", hrrr: "HRRR", refs: "REFS", refs_eas: "REFS", hrrr
 const PRODUCTS = [
   { id: "clouds", name: "Cloud and precipitation", perDay: true }, { id: "ceiling", name: "Ceilings", perDay: true },
   { id: "pbl", name: "Boundary layer and wind", perDay: true }, { id: "refs", name: "Ensemble chances", perDay: true },
+  { id: "icing", name: "Icing by altitude", perDay: true },
   { id: "compare_d1", name: "Model agreement" }, { id: "flyable", name: "Flyable hours" },
   { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
 ];
@@ -148,7 +149,7 @@ try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } 
 const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
-const view = () => (["overview", "maps", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+const view = () => (["overview", "now", "maps", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 
 function figure(f, alt) {
   if (!f) return el("p", { class: "sub" }, "This product is not available for this run.");
@@ -264,6 +265,42 @@ function targets() {
     figure(fig(`meteogram_${t.key}`)),
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Day", "Precip, % of box", "Low cloud", "Wind", "Turning", "PBL, m", "Max temp, °C", "Soil", "Models"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))))];
 }
+// flight categories use the colours of US aviation charts, not the stoplight colours
+const FC = { VFR: "#2e9e44", MVFR: "#2f6fde", IFR: "#d8433b", LIFR: "#c026d3" };
+const fcPill = (cat, text) => el("span", { class: "pill", style: cat ? `background:${FC[cat]};color:#fff` : "" }, text || cat || "–");
+function now() {
+  const d = dom(), cur = B.current, c = cur && cur.domains[d.key], ice = B.icing && B.icing.domains[d.key];
+  if (!c) return [el("section", { class: "card" }, el("h2", {}, "Current conditions"),
+    el("p", { class: "sub" }, "Not built for this run. Add the step: python -m farmflux.current out/<run>"))];
+  const out = [];
+  const rows = d.targets.map((t) => {
+    const x = (c.targets || {})[t.key];
+    if (!x || !x.n) return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), el("td", { colspan: "7" }, "no reporting station in the box"));
+    return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), el("td", {}, fcPill(x.worst)), el("td", {}, String(x.n)),
+      ...["VFR", "MVFR", "IFR", "LIFR"].map((k) => el("td", {}, String(x.counts[k] || 0))),
+      el("td", {}, x.lowest_ceiling_ft == null ? "none" : Math.round(x.lowest_ceiling_ft).toLocaleString() + " ft"),
+      el("td", {}, x.min_vis_mi == null ? "–" : x.min_vis_mi + " mi"));
+  });
+  out.push(el("section", { class: "card" },
+    el("h2", {}, `Flight conditions at stations, ${c.label}`),
+    el("p", { class: "sub" }, (cur.live ? "Built from the latest reports when this page was made. " : "A snapshot for the time shown. ") +
+      "Flight category comes from each station's ceiling and visibility: " + Object.entries(cur.rules).map(([k, v]) => `${k} ${v}`).join("; ") + "." +
+      ((c.missing_states || []).length ? ` No data arrived from ${c.missing_states.join(", ")}.` : "")),
+    figure(fig("now")),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Target box", "Lowest category", "Stations", "VFR", "MVFR", "IFR", "LIFR", "Lowest ceiling", "Lowest visibility"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
+    (c.airports || []).length ? el("dl", {}, c.airports.map((a) => el("div", {}, el("dt", {}, `${a.id} at ${a.time}`), el("dd", {}, fcPill(a.cat), " " + a.text.replace(/^[A-Z]+, /, ""), a.metar ? el("div", { class: "sub", style: "font-family:ui-monospace,monospace;font-size:12px" }, a.metar) : null)))) : null));
+  if (fig("satloop")) out.push(el("section", { class: "card" }, el("h2", {}, fig("satloop").title),
+    el("p", { class: "sub" }, `${c.satellite} scans the lower 48 every 5 minutes. Frames here are one hour apart, oldest at left.`), figure(fig("satloop"))));
+  if (ice && ice.now && fig("icing_now")) {
+    const irows = d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
+      ...(ice.now.targets[t.key] || []).map((r) => el("td", {}, r.prob == null ? "below ground" : r.prob < 5 ? "none" : `${r0(r.prob)}%` + (r.severity && r.severity !== "none" ? `, ${r.severity}` : "")))));
+    out.push(el("section", { class: "card" }, el("h2", {}, fig("icing_now").title),
+      el("p", { class: "sub" }, "NOAA's operational in-flight icing forecast: the highest chance of icing in each altitude layer, hatched where moderate or severe icing is forecast. Altitudes are above sea level. The table gives the highest chance anywhere in each box and the worst severity there."),
+      figure(fig("icing_now")),
+      el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Target box", ...B.icing.layers].map((h) => el("th", {}, h)))), el("tbody", {}, irows)))));
+  }
+  return out;
+}
 function outlook() {
   const ai = [
     ["ECMWF AIFS", "Global, 0.25°, 6-hourly to 15 days", "In this build", "Free open data on AWS. Has precipitation, cloud layers, 10 m and 100 m wind."],
@@ -343,7 +380,7 @@ function render() {
   for (const a of document.querySelectorAll("#tabs a")) a.getAttribute("href") === "#" + v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $("#stamp").textContent = `${B.cycle_label} model runs · built ${B.generated.replace("T", " ").replace("Z", " UTC")}`;
   const ds = $("#domseg"); ds.replaceChildren(...Object.values(B.domains).map((d) => el("button", { type: "button", "aria-pressed": String(d.key === dom().key), onclick: () => { st.dom = d.key; st.cell = null; save(); render(); } }, d.name)));
-  $("#main").replaceChildren(...({ overview, maps, targets, outlook, links, method })[v]().filter(Boolean));
+  $("#main").replaceChildren(...({ overview, now, maps, targets, outlook, links, method })[v]().filter(Boolean));
 }
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 addEventListener("keydown", (e) => {

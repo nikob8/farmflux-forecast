@@ -121,17 +121,18 @@ def stations(dom: Domain, at: datetime) -> pd.DataFrame:
 
 
 def _obs_line(r) -> str:
+    nb = "\u00a0"       # keeps a number and its unit on one line
     bits = [r.cat]
-    bits.append(f"ceiling {int(r.ceil):,} ft" if r.ceil == r.ceil and r.ceil is not None else "no ceiling")
+    bits.append(f"ceiling {int(r.ceil):,}{nb}ft" if r.ceil == r.ceil and r.ceil is not None else "no ceiling")
     if r.vsby == r.vsby:
-        bits.append(f"visibility {r.vsby:g} mi")
+        bits.append(f"visibility {r.vsby:g}{nb}mi")
     if r.sknt == r.sknt:
-        wind = "calm" if r.sknt < 1 else f"wind {int(r.drct):03d}° at {int(r.sknt)} kt" if r.drct == r.drct else f"wind variable at {int(r.sknt)} kt"
+        wind = "calm" if r.sknt < 1 else f"wind {int(r.drct):03d}° at {int(r.sknt)}{nb}kt" if r.drct == r.drct else f"wind variable at {int(r.sknt)}{nb}kt"
         if r.gust == r.gust:
-            wind += f" gusting {int(r.gust)}"
+            wind += f" gusting{nb}{int(r.gust)}"
         bits.append(wind)
     if r.tmpf == r.tmpf:
-        bits.append(f"{(r.tmpf - 32) / 1.8:.0f} °C")
+        bits.append(f"{(r.tmpf - 32) / 1.8:.0f}{nb}°C")
     return ", ".join(bits)
 
 
@@ -151,7 +152,7 @@ def summarize(dom: Domain, df: pd.DataFrame) -> dict:
         hit = df[df.station == name]
         if len(hit):
             r = next(hit.itertuples())
-            out["airports"].append({"id": name, "cat": r.cat, "time": r.valid.strftime("%H:%MZ"),
+            out["airports"].append({"id": name, "cat": r.cat, "time": fmt_local(dom, r.valid.to_pydatetime(), with_day=False),
                                     "text": _obs_line(r), "metar": str(getattr(r, "metar", "") or "")})
     return out
 

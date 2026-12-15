@@ -17,6 +17,7 @@ pip install -r requirements.txt
 (cd deck && npm install)            # pptxgenjs and sharp, for the slides
 
 ./run_briefing.sh 2026121412        # cycle in UTC as YYYYMMDDHH
+./run_briefing.sh 2026121412 202612142000   # same, with "now" set to a past time for a test case
 ```
 
 Or step by step:
@@ -25,8 +26,12 @@ Or step by step:
 |---|---|---|
 | 1 | `python -m farmflux.pipeline 2026121412` | cropped model fields in `data/` (about 2.3 GB per cycle) |
 | 2 | `python -m farmflux.build 2026121412 out/2026121412` | figures, CSV time series, `brief.json` |
-| 3 | `node deck/build_deck.js out/2026121412 briefing.pptx` | the slide deck |
-| 4 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
+| 3a | `python -m farmflux.current out/2026121412` | station flight categories and satellite images, added to `brief.json` |
+| 3b | `python -m farmflux.icing 2026121412 out/2026121412` | icing by altitude, added to `brief.json` |
+| 4 | `node deck/build_deck.js out/2026121412 briefing.pptx` | the slide deck |
+| 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
+
+Steps 3a and 3b take `--at YYYYMMDDHHMM` (UTC) to rebuild a past moment. Without it they use the present time.
 
 View the site with `python -m http.server -d site 8000`.
 
@@ -49,6 +54,20 @@ buckets on AWS. Only the fields needed are downloaded, using the GRIB index file
 NAM, HREF, SREF and HiResW were retired on 3 November 2026 and are not used.
 WPC charts and SPC outlooks are downloaded from the NOAA websites at build time.
 
+Current conditions and icing:
+
+| Product | Source | Notes |
+|---|---|---|
+| Station flight categories | METAR reports from the Iowa Environmental Mesonet archive (`mesonet.agron.iastate.edu`) | VFR, MVFR, IFR, LIFR worked out from ceiling and visibility; reports older than 80 minutes are dropped |
+| Satellite images | `noaa-goes19` (Midwest) and `noaa-goes18` (California) on AWS, product `ABI-L2-MCMIPC` | true colour by day, infrared at night; four scans one hour apart, 40 to 60 MB each |
+| Flight-day icing | NOAA in-flight icing forecast on NOMADS (`com/dafs/prod`, `ifi.3km.conus`) | official; chance, severity and large-droplet potential every 500 ft; hourly runs to 18 h; NOAA keeps about two days |
+| Icing, Days 1 to 3 | RRFS pressure-level files on `noaa-rrfs-ops-pds` | supercooled liquid water worked out here from cloud water, rain water and temperature; **not** an official icing forecast |
+
+Chemistry: `python -m farmflux.cams check` and `fetch` read the CAMS global forecast from the
+Copernicus Atmosphere Data Store. They need a personal key in the environment variable
+`ADS_API_KEY` (on GitHub: the repository secret of the same name). The workflow
+"Check CAMS access" tests it.
+
 ## Code map
 
 | File | What it does |
@@ -62,9 +81,13 @@ WPC charts and SPC outlooks are downloaded from the NOAA websites at build time.
 | `farmflux/maps.py`, `style.py` | map layout, colour scales |
 | `farmflux/products.py` | every figure |
 | `farmflux/build.py` | runs it all and writes `brief.json` |
+| `farmflux/current.py` | station flight categories and GOES images ("Now") |
+| `farmflux/icing.py` | icing by altitude layer: official forecast for the flight day, RRFS estimate for Days 1 to 3 |
+| `farmflux/cams.py` | CAMS access check and download (needs `ADS_API_KEY`) |
 | `deck/build_deck.js` | slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
 | `.github/workflows/build-site.yml` | builds on GitHub when started by hand; publishes to Pages once the repository is public; daily schedule is switched off |
+| `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a small sample |
 
 ## Known limits of this first version
 
@@ -74,5 +97,7 @@ WPC charts and SPC outlooks are downloaded from the NOAA websites at build time.
 - The 2 m/s wind minimum marks calm California valley days as unfavorable.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.
+- The Now page is a snapshot from build time. It does not refresh by itself.
+- Icing on Days 1 to 3 is an estimate from RRFS, without severity. Layers are above sea level.
 - No automated tests yet. Figures use the Inter font when installed, otherwise DejaVu Sans.
 - Chemistry products are not included yet.
