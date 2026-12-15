@@ -48,6 +48,9 @@ View the site with `python -m http.server -d site 8000`.
 
 All model data is read anonymously over HTTPS from the NOAA and ECMWF open-data
 buckets on AWS. Only the fields needed are downloaded, using the GRIB index files.
+When the ECMWF bucket on AWS refuses a request, the same file is read from
+ECMWF's copy on Google Cloud (`storage.googleapis.com/ecmwf-open-data`), which
+uses the same paths (`MIRRORS` in `farmflux/fetch.py`).
 
 | Model | Used for | Bucket | 12Z run complete on AWS (14 Dec 2026) |
 |---|---|---|---|
@@ -146,4 +149,4 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - Chemistry has no good-day thresholds: the tints only rank the targets. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
 - Air paths start at the centre of each box and follow a single wind level. They are a first look at transport, not a footprint.
 - The satellite check uses the satellite columns as delivered and applies no averaging kernels to the models, so it shows patterns and rough amounts, not a validation. A satellite mean covers only the part of a box the satellite measured. TROPOMI NO2 can come out negative at low sun over snow. Where a region is seen by two TROPOMI passes about 100 minutes apart, the pass that covers more of it comes first and sets the hour the models are shown for.
-- The ECMWF open-data bucket sometimes refuses requests (HTTP 503). The build then skips those hours and says so, and the 12Z ECMWF run is not out until about 19:45 UTC, so an earlier build uses the newest run that is.
+- The ECMWF open-data bucket on AWS sometimes refuses requests (HTTP 503). The build then reads those files from the Google Cloud copy; if both refuse, it skips those hours and says so. The 12Z ECMWF run is not out until about 19:45 UTC, so an earlier build uses the newest run that is.

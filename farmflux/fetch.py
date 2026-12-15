@@ -46,7 +46,35 @@ CONNECT_TIMEOUT = 15          # seconds to wait for a connection; the read timeo
 _down: dict[str, int] = {}
 
 
+# A second copy of the same files. ECMWF publishes its open data to AWS and to Google Cloud. On busy
+# afternoons the AWS bucket answers most requests with HTTP 503 for hours; the Google copy then still serves.
+MIRRORS = {"https://ecmwf-forecasts.s3.amazonaws.com/": "https://storage.googleapis.com/ecmwf-open-data/"}
+
+
+def mirror(url: str) -> str | None:
+    for first, second in MIRRORS.items():
+        if url.startswith(first):
+            return second + url[len(first):]
+    return None
+
+
 def http_get(url: str, headers: dict | None = None, tries: int = 7, timeout: int = 90) -> bytes:
+    """GET with retries. A file that has a second copy is asked for there after two refusals."""
+    alt = mirror(url)
+    if alt is None:
+        return _get(url, headers, tries, timeout)
+    try:
+        return _get(url, headers, min(tries, 2), timeout)
+    except FileNotFoundError:
+        raise
+    except Exception as first:  # noqa: BLE001  throttled or unreachable: the second copy
+        try:
+            return _get(alt, headers, tries, timeout)
+        except FileNotFoundError:
+            raise first from None
+
+
+def _get(url: str, headers: dict | None, tries: int, timeout: int) -> bytes:
     host = url.split("/")[2] if "://" in url else ""
     if _throttled.get(host, 0) >= GIVE_UP_AFTER:
         raise RuntimeError(f"503 {url} (host is throttling, not retried)")
@@ -84,15 +112,21 @@ def exists(url: str, tries: int = 6, pause: float = 2.0) -> bool:
     about the file, so it is asked again a few times before giving up; otherwise a busy server would
     make a run that is there look missing.
     """
-    for k in range(tries):
+    def head(u: str) -> int:
         try:
-            code = _session().head(url, timeout=30).status_code
+            return _session().head(u, timeout=(CONNECT_TIMEOUT, 30)).status_code
         except Exception:  # noqa: BLE001
-            code = 0
+            return 0
+
+    alt = mirror(url)
+    for k in range(tries):
+        code = head(url)
         if code == 200:
             return True
         if code in (403, 404):
             return False
+        if alt and head(alt) == 200:          # the first copy is busy, the second has the file
+            return True
         if k < tries - 1:
             time.sleep(pause * (k + 1) + random.random() * pause)
     return False
