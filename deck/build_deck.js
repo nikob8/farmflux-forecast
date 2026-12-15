@@ -414,6 +414,10 @@ const sides = {
   const cur = brief.current;
   // a box counts as low when at least two stations, and 15% of them, report IFR or LIFR;
   // as marginal when at least two, and 25%, report MVFR or worse. One odd station does not make the title.
+  const iceTitle = (dom, lead) => {
+    const n = brief.icing.domains[dom.key].now, soon = (new Date(n.valid.replace("Z", ":00Z")) - new Date(cur.at.replace("Z", ":00Z"))) / 36e5 <= 2;
+    return `${lead}${soon ? " now" : ""}, ${soon ? n.label.replace(/^\w+ \d+ \w+, /, "") : n.label}`;
+  };
   const nowTitle = (dom) => {
     const tg = (cur.domains[dom.key] || {}).targets || {};
     const share = (t, cats, need) => { const v = tg[t.key]; if (!v || !v.n) return false; const k = cats.reduce((a, c) => a + (v.counts[c] || 0), 0); return k >= 2 && k >= need * v.n; };
@@ -426,8 +430,8 @@ const sides = {
   };
   if (cur && F(mw, "now")) {
     await figureSlide("Now", F(mw, "now"), { title: nowTitle(mw), side: sides.now(mw), caption: "", figW: 8.2 });
-    if (F(mw, "satloop")) await figureSlide("Now", F(mw, "satloop"), { title: "Satellite over the past three hours", caption: "Target boxes and base airports are marked on every frame." });
-    if (brief.icing && F(mw, "icing_now")) await figureSlide("Now", F(mw, "icing_now"), { title: `Icing by altitude now, ${brief.icing.domains.midwest.now.label.replace(/^\w+ \d+ \w+, /, "")}`, side: sides.icingNow(mw), caption: "" });
+    if (F(mw, "satloop")) await figureSlide("Now", F(mw, "satloop"), { title: F(mw, "satloop").title.replace(/, to .*/, ""), caption: "" });
+    if (brief.icing && F(mw, "icing_now")) await figureSlide("Now", F(mw, "icing_now"), { title: iceTitle(mw, "Icing by altitude"), side: sides.icingNow(mw), caption: "" });
   }
 
   // day sections
@@ -517,8 +521,8 @@ const sides = {
   for (const d of mw.days.slice(0, 3)) numbersSlide("Backup", mw, d);
   if (brief.icing) for (const day of [2, 3]) { const f = F(mw, `icing_d${day}`); if (f) await figureSlide("Backup", f, { side: sides.icing(mw, day), title: `Day ${day} at 1 pm: possible icing by altitude`, caption: "" }); }
   if (cur && ca) {
-    if (F(ca, "satloop")) await figureSlide("Backup", F(ca, "satloop"), { title: "California: satellite over the past three hours", caption: "" });
-    if (brief.icing && F(ca, "icing_now")) await figureSlide("Backup", F(ca, "icing_now"), { title: `California icing by altitude, ${brief.icing.domains.california.now.label.replace(/^\w+ \d+ \w+, /, "")}`, side: sides.icingNow(ca), caption: "" });
+    if (F(ca, "satloop")) await figureSlide("Backup", F(ca, "satloop"), { title: "California: " + F(ca, "satloop").title.replace(/, to .*/, "").replace(/^S/, "s"), caption: "" });
+    if (brief.icing && F(ca, "icing_now")) await figureSlide("Backup", F(ca, "icing_now"), { title: iceTitle(ca, "California icing by altitude"), side: sides.icingNow(ca), caption: "" });
   }
   for (const t of mw.targets.filter((t) => t.priority !== 1)) { const f = F(mw, `meteogram_${t.key}`); if (f) await figureSlide("Backup", f, { title: `${t.name}: hour by hour to Day 3`, caption: "", side: sides.target(mw, t) }); }
   for (const t of (ca ? ca.targets : [])) { const f = F(ca, `meteogram_${t.key}`); if (f) await figureSlide("Backup", f, { title: `${t.name}: hour by hour to Day 3`, caption: "", side: sides.target(ca, t) }); }

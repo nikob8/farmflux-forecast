@@ -40,6 +40,9 @@ def build_site(out: Path, site: Path) -> Path:
     for dom in brief["domains"].values():
         for f in dom["figures"]:
             f["file"] = take(f["file"])
+    for cur in (brief.get("current") or {}).get("domains", {}).values():
+        for fr in cur.get("frames", []):
+            fr["file"] = take(fr["file"])
     if brief.get("extended"):
         brief["extended"]["file"] = take(brief["extended"]["file"])
     for e in brief.get("external", []):

@@ -14,6 +14,9 @@ OUT="out/${CYCLE}"
 # 3. current conditions and icing. These add to brief.json; a failure here must not stop the briefing.
 "$PY" -m farmflux.current "$OUT" ${AT:+--at "$AT"} || echo "current conditions step failed, continuing"
 "$PY" -m farmflux.icing "$CYCLE" "$OUT" ${AT:+--at "$AT"} || echo "icing step failed, continuing"
+# 3c. chemistry (GEOS-CF nitrogen species, smoke, dust, particles) and air paths from model winds
+"$PY" -m farmflux.chem "$CYCLE" "$OUT" || echo "chemistry step failed, continuing"
+"$PY" -m farmflux.traj "$CYCLE" "$OUT" || echo "air path step failed, continuing"
 node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"   # 4. slides
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/
 echo "Deck: ${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"

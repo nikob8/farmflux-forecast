@@ -257,12 +257,17 @@ def rrfs_numbers(grid: Grid, slw: list) -> dict:
 
 # ---------------------------------------------------------------------- main
 def _flight_day_valid(dom: Domain, at: datetime) -> datetime:
-    """Middle of today's flight window if it is still at least an hour away, otherwise the next full hour."""
-    mid = local_to_utc(dom, at.astimezone(dom.zone).date(), (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2)
+    """Middle of the next flight window the hourly forecast can reach (today's if it is at least an
+    hour away, else tomorrow's if it is within 17 hours), otherwise the next full hour."""
     nxt = (at + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
     if at.minute or at.second:
         nxt += timedelta(hours=1)
-    return mid if mid >= nxt else nxt
+    today = at.astimezone(dom.zone).date()
+    for day in (today, today + timedelta(days=1)):
+        mid = local_to_utc(dom, day, (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2)
+        if nxt <= mid <= at + timedelta(hours=17):
+            return mid
+    return nxt
 
 
 def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)) -> dict:

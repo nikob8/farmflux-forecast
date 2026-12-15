@@ -38,7 +38,9 @@ CAT_RULE = {"VFR": "ceiling above 3,000 ft and visibility above 5 miles",
             "IFR": "ceiling 500 to under 1,000 ft or visibility 1 to under 3 miles",
             "LIFR": "ceiling under 500 ft or visibility under 1 mile"}
 
-# Which satellite looks at which region. Both scan the lower 48 every 5 minutes.
+# Which satellite looks at which region. Both scan the lower 48 every 5 minutes;
+# the briefing keeps FRAMES of them, FRAME_STEP_MIN apart.
+FRAMES, FRAME_STEP_MIN = 8, 30
 SATELLITE = {"california": ("noaa-goes18", "GOES-18"), "default": ("noaa-goes19", "GOES-19")}
 SAT_PRODUCT = "ABI-L2-MCMIPC"
 GOES_DIR = fetch.DATA / "goes"
@@ -174,20 +176,36 @@ def _goes_keys(bucket: str, hour: datetime) -> list[tuple[datetime, str]]:
     return sorted(out)
 
 
-def goes_scan(bucket: str, want: datetime) -> tuple[datetime, Path] | None:
-    """The scan that started closest before ``want`` (within 40 minutes). Downloads it once."""
-    keys = _goes_keys(bucket, want) + _goes_keys(bucket, want - timedelta(hours=1))
-    keys = [(t, k) for t, k in keys if t <= want and want - t <= timedelta(minutes=40)]
-    if not keys:
-        return None
-    t, key = max(keys)
+def _goes_file(bucket: str, key: str) -> Path:
+    """One scan file, downloaded once."""
     GOES_DIR.mkdir(parents=True, exist_ok=True)
     f = GOES_DIR / f"{bucket}_{Path(key).name}"
     if not f.exists():
         tmp = f.with_suffix(".part")
         tmp.write_bytes(fetch.http_get(f"https://{bucket}.s3.amazonaws.com/{key}", tries=4, timeout=300))
         tmp.rename(f)
-    return t, f
+    return f
+
+
+def goes_frames(bucket: str, at: datetime, frames: int = FRAMES, step_min: int = FRAME_STEP_MIN) -> list[tuple[datetime, Path]]:
+    """The newest scan that started before ``at`` (within 40 minutes) and the scans every
+    ``step_min`` minutes before it, oldest first. The satellite scans every 5 minutes, so the
+    spacing is exact unless a scan is missing."""
+    top = at.replace(minute=0, second=0, microsecond=0)
+    hours = [top - timedelta(hours=h) for h in range(int(frames * step_min / 60) + 3)]
+    with ThreadPoolExecutor(4) as ex:
+        keys = sorted(k for part in ex.map(lambda h: _goes_keys(bucket, h), hours) for k in part if k[0] <= at)
+    if not keys or at - keys[-1][0] > timedelta(minutes=40):
+        return []
+    picks = []
+    for n in range(frames - 1, -1, -1):
+        want = keys[-1][0] - timedelta(minutes=n * step_min)
+        near = min(keys, key=lambda tk: abs(tk[0] - want))
+        if abs(near[0] - want) <= timedelta(minutes=8) and near not in picks:
+            picks.append(near)
+    with ThreadPoolExecutor(4) as ex:
+        files = list(ex.map(lambda tk: _goes_file(bucket, tk[1]), picks))
+    return [(t, f) for (t, _), f in zip(picks, files)]
 
 
 def cos_zenith(when: datetime, lon, lat):
@@ -310,19 +328,43 @@ def now_figure(dom: Domain, df: pd.DataFrame, scan: Scan | None, at: datetime, s
     return M.save(L.fig, path)
 
 
+def _frame_tag(dom: Domain, when: datetime) -> str:
+    return f"{fmt_local(dom, when, with_day=False)} · {when:%H%M}Z"
+
+
 def loop_figure(dom: Domain, scans: list[Scan], sat_name: str, path: Path):
-    L = M.Layout(dom, len(scans), key_h=0.34)
+    """All frames on one sheet, oldest at top left: one row up to four frames, two rows beyond.
+
+    The two-row sheet is drawn at the size it has on a slide, so the time labels stay readable there."""
+    n = len(scans)
+    if n <= 4:
+        L = M.Layout(dom, n, key_h=0.34)
+        label = lambda sc: _frame_tag(dom, sc.when)
+    else:
+        L = M.Layout(dom, (n + 1) // 2, nrows=2, width=7.8, gap=0.08, key_h=0.34)
+        label = lambda sc: f"{fmt_local(dom, sc.when, with_day=False).rsplit(' ', 1)[0]} · {sc.when:%H%M}Z"
     shares = []
     for ax, sc in zip(L.axes, scans):
         shares.append(_sat_panel(ax, dom, sc, 620, labels=False))
-        M.tag(ax, fmt_local(dom, sc.when, with_day=False))
-    L.fig.text(0.012, 0.15 / L.height, f"{sat_name}. {_sat_note(shares)}.", ha="left", va="center", fontsize=8.5,
-               color=S.INK2)
-    return M.save(L.fig, path)
+        M.tag(ax, label(sc))
+    for ax in L.axes[n:]:
+        ax.set_visible(False)
+    zone = scans[-1].when.astimezone(dom.zone).tzname()
+    L.fig.text(0.012, 0.15 / L.height, f"{sat_name}. Times are {zone} and UTC. {_sat_note(shares)}.", ha="left", va="center",
+               fontsize=8.5, color=S.INK2)
+    return M.save(L.fig, path, dpi=220 if n > 4 else 170)
+
+
+def frame_figure(dom: Domain, scan: Scan, path: Path):
+    """One frame on its own, for the loop player on the dashboard."""
+    L = M.Layout(dom, 1, width=5.0, key_h=0.0)
+    _sat_panel(L.axes[0], dom, scan, 850, labels=True)
+    M.tag(L.axes[0], _frame_tag(dom, scan.when))
+    return M.save(L.fig, path, dpi=150)
 
 
 # ---------------------------------------------------------------------- main
-def build(out: Path, at: datetime | None = None, hours_back: int = 3) -> dict:
+def build(out: Path, at: datetime | None = None, frames: int = FRAMES, step_min: int = FRAME_STEP_MIN) -> dict:
     S.setup()
     live = at is None
     at = at or datetime.now(UTC)
@@ -338,15 +380,18 @@ def build(out: Path, at: datetime | None = None, hours_back: int = 3) -> dict:
         df = stations(dom, at)
         bucket, sat_name = SATELLITE.get(dom.key, SATELLITE["default"])
         scans = []
-        for back in range(hours_back, -1, -1):
-            got = goes_scan(bucket, at - timedelta(hours=back))
-            if got:
-                try:
-                    scans.append(Scan(got[1], got[0]))
-                except Exception as e:  # noqa: BLE001
-                    print(f"  could not read {got[1].name}: {e}")
-        block = {"label": fmt_local(dom, at), "satellite": sat_name,
-                 "scans": [s.when.strftime("%Y-%m-%dT%H:%MZ") for s in scans]}
+        try:
+            got = goes_frames(bucket, at, frames, step_min)
+        except Exception as e:  # noqa: BLE001
+            print(f"  satellite files not reachable: {type(e).__name__}: {e}")
+            got = []
+        for when, f in got:
+            try:
+                scans.append(Scan(f, when))
+            except Exception as e:  # noqa: BLE001
+                print(f"  could not read {f.name}: {e}")
+        block = {"label": fmt_local(dom, at), "satellite": sat_name, "frame_step_min": step_min,
+                 "scans": [s.when.strftime("%Y-%m-%dT%H:%MZ") for s in scans], "frames": []}
         new = []
         if len(df):
             block.update(summarize(dom, df))
@@ -357,10 +402,17 @@ def build(out: Path, at: datetime | None = None, hours_back: int = 3) -> dict:
                         "file": f"{dom.key}/{p.name}"})
         if len(scans) >= 2:
             p = loop_figure(dom, scans, sat_name, d_out / "satloop.png")
+            span = round((scans[-1].when - scans[0].when).total_seconds() / 1800) / 2
             new.append({"id": "satloop", "group": "Now",
-                        "title": f"Satellite over the past {hours_back} hours, to {fmt_local(dom, scans[-1].when)}",
+                        "title": f"Satellite over the past {span:g} hours, to {fmt_local(dom, scans[-1].when)}",
                         "source": f"{sat_name} cloud and moisture imagery from NOAA on AWS", "note": "",
                         "file": f"{dom.key}/{p.name}"})
+            for old in d_out.glob("sat_f*.png"):
+                old.unlink()
+            for k, sc in enumerate(scans):
+                p = frame_figure(dom, sc, d_out / f"sat_f{k}.png")
+                block["frames"].append({"file": f"{dom.key}/{p.name}", "time": fmt_local(dom, sc.when, with_day=False),
+                                        "utc": f"{sc.when:%H%M}Z"})
         info["figures"] = new + info["figures"]
         cur["domains"][dom.key] = block
         print(f"current {dom.key}: {len(df)} stations, {len(scans)} satellite scans", flush=True)

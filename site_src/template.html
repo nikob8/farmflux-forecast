@@ -88,6 +88,11 @@ figure .paper { background: var(--paper); border-radius: 8px; padding: 8px; bord
 figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 figcaption { color: var(--muted); font-size: 13px; }
 .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.player { display: flex; flex-direction: column; gap: 10px; }
+.player input[type=range] { flex: 1; min-width: 160px; max-width: 420px; accent-color: var(--accent); }
+.player .ptime { font-variant-numeric: tabular-nums; }
+.player .paper { background: var(--paper); border-radius: 8px; padding: 8px; border: 1px solid var(--line); }
+.player img { display: block; margin: 0 auto; max-width: 100%; max-height: 78vh; width: auto; height: auto; }
 table.plain { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
 table.plain th, table.plain td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.plain th { color: var(--muted); font-weight: 600; font-size: 13px; }
@@ -268,6 +273,35 @@ function targets() {
 // flight categories use the colours of US aviation charts, not the stoplight colours
 const FC = { VFR: "#2e9e44", MVFR: "#2f6fde", IFR: "#d8433b", LIFR: "#c026d3" };
 const fcPill = (cat, text) => el("span", { class: "pill", style: cat ? `background:${FC[cat]};color:#fff` : "" }, text || cat || "–");
+// a small loop player for the satellite frames: play, step, or drag
+function satPlayer(c) {
+  const fr = c.frames || [];
+  if (fr.length < 2) return null;
+  let k = fr.length - 1, timer = null;
+  const img = el("img", { src: fr[k].file, alt: "" });
+  const lab = el("b", { class: "ptime" }, "");
+  const range = el("input", { type: "range", min: "0", max: String(fr.length - 1), step: "1", value: String(k), "aria-label": "Satellite frame" });
+  const play = el("button", { class: "btn", type: "button" }, "Play");
+  const show = (i) => {
+    k = (i + fr.length) % fr.length;
+    img.src = fr[k].file; img.alt = `${c.satellite} image at ${fr[k].time}`;
+    range.value = String(k); lab.textContent = `${fr[k].time} · ${fr[k].utc}  (${k + 1} of ${fr.length})`;
+  };
+  const stop = () => { clearTimeout(timer); timer = null; play.textContent = "Play"; };
+  const tick = () => {
+    if (!img.isConnected) return stop();
+    show(k + 1);
+    timer = setTimeout(tick, k === fr.length - 1 ? 1600 : 450);      // hold on the newest frame
+  };
+  play.addEventListener("click", () => { if (timer) return stop(); play.textContent = "Pause"; fr.forEach((f) => { new Image().src = f.file; }); tick(); });
+  range.addEventListener("input", () => { stop(); show(Number(range.value)); });
+  show(k);
+  return el("div", { class: "player" },
+    el("div", { class: "row" }, play,
+      el("button", { class: "btn", type: "button", onclick: () => { stop(); show(k - 1); } }, "Earlier"),
+      el("button", { class: "btn", type: "button", onclick: () => { stop(); show(k + 1); } }, "Later"), range, lab),
+    el("div", { class: "paper" }, img));
+}
 function now() {
   const d = dom(), cur = B.current, c = cur && cur.domains[d.key], ice = B.icing && B.icing.domains[d.key];
   if (!c) return [el("section", { class: "card" }, el("h2", {}, "Current conditions"),
@@ -290,7 +324,9 @@ function now() {
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Target box", "Lowest category", "Stations", "VFR", "MVFR", "IFR", "LIFR", "Lowest ceiling", "Lowest visibility"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
     (c.airports || []).length ? el("dl", {}, c.airports.map((a) => el("div", {}, el("dt", {}, `${a.id} at ${a.time}`), el("dd", {}, fcPill(a.cat), " " + a.text.replace(/^[A-Z]+, /, ""), a.metar ? el("div", { class: "sub", style: "font-family:ui-monospace,monospace;font-size:12px" }, a.metar) : null)))) : null));
   if (fig("satloop")) out.push(el("section", { class: "card" }, el("h2", {}, fig("satloop").title),
-    el("p", { class: "sub" }, `${c.satellite} scans the lower 48 every 5 minutes. Frames here are one hour apart, oldest at left.`), figure(fig("satloop"))));
+    el("p", { class: "sub" }, `${c.satellite} images ${c.frame_step_min || 60} minutes apart, true colour by day and infrared at night. ` +
+      ((c.frames || []).length > 1 ? "Play the loop or drag the slider. Every frame is also laid out below, oldest at top left." : "Oldest at left.")),
+    satPlayer(c), figure(fig("satloop"))));
   if (ice && ice.now && fig("icing_now")) {
     const irows = d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
       ...(ice.now.targets[t.key] || []).map((r) => el("td", {}, r.prob == null ? "below ground" : r.prob < 5 ? "none" : `${r0(r.prob)}%` + (r.severity && r.severity !== "none" ? `, ${r.severity}` : "")))));

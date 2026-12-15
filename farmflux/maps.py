@@ -177,9 +177,9 @@ class Layout:
     the same call works for any number of panels."""
 
     def __init__(self, dom: Domain, ncols: int, nrows: int = 1, width: float = 12.6, key_h: float = 0.72,
-                 gap: float = 0.12, row_label_w: float = 0.0, col_title_h: float = 0.0):
+                 gap: float = 0.12, row_label_w: float = 0.0, col_title_h: float = 0.0, bar_y: float = 0.24):
         asp = aspect(dom)
-        self.width, self.key_h = width, key_h
+        self.width, self.key_h, self.bar_y = width, key_h, bar_y
         pw = (width - row_label_w - gap * (ncols - 1)) / ncols
         ph = pw / asp
         self.height = nrows * ph + gap * (nrows - 1) + key_h + col_title_h
@@ -198,7 +198,7 @@ class Layout:
         return [x, y_in / self.height, w, h_in / self.height]
 
     def bar(self, x, w, cmap, norm, label, ticks=None, ticklabels=None, extend="neither"):
-        cax = self.fig.add_axes(self._rect(x, w, 0.24, 0.14))
+        cax = self.fig.add_axes(self._rect(x, w, self.bar_y, 0.14))
         cb = self.fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=cax, orientation="horizontal",
                                ticks=ticks, extend=extend, extendfrac=0.04, drawedges=False)
         cb.outline.set_edgecolor("#aab2bd")
@@ -237,6 +237,10 @@ class Layout:
             self.fig.canvas.draw_idle()
             xx += 0.28 + 0.062 * len(lab) + 0.25
         return ax
+
+    def note(self, text, x=0.012, y_in=0.07):
+        """One line of small print along the bottom edge, under the colour keys."""
+        return self.fig.text(x, y_in / self.height, text, ha="left", va="bottom", fontsize=8.5, color=S.INK2)
 
     def row_label(self, r, text):
         y = (self.key_h + (self.nrows - 1 - r) * (self.ph + self.gap) + self.ph / 2) / self.height
