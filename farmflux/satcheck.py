@@ -454,6 +454,10 @@ def cams_columns(folder: Path) -> dict | None:
                 whole = whole * AVOGADRO / M_NO2 / 1e4 / 1e15
                 step = float(abs(out["lon"][1] - out["lon"][0]))
                 above = wide_median(whole - summed, max(1, int(round(1.2 / step))), max(2, int(round(10.0 / step))))
+                # Where pollution covers the whole window the median is no longer clean air. The stratosphere
+                # differs little along a latitude circle, so keep it within half a unit of the row's median.
+                row = np.nanmedian(whole - summed, axis=2, keepdims=True)
+                above = np.clip(above, row - 0.5, row + 0.5)
                 out["no2"], out["no2_how"] = (whole - above).astype("f4"), np.array("whole")
                 d = out["no2"] - summed
                 print(f"NO2 above {lev.min() / 100:.0f} hPa: raw difference median {np.nanmedian(whole - summed):.2f} "
