@@ -76,7 +76,7 @@ function outlookSlide(sec, dom, title) {
     { text: "Box means for 1 to 2 pm local time. NH3 and NOx (NO + NO2) are near the surface, in ppb. NH3 col. is the tropospheric column in 10¹⁵ molecules per cm².", options: { breakLine: true } },
     { text: "Darker means more, which is what the flights are looking for. There are no good-day thresholds yet: the steps are 1, 2, 3 and 5 ppb for NH3 and 0.5, 1, 2 and 4 ppb for NOx." },
   ], { x: MX, y, w: W - 2 * MX, h: 6.9 - y, fontSize: 14, color: C.text1, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true, objectName: "How to read" });
-  s.addNotes("Numbers are from one GEOS-CF forecast. A second model (ECMWF CAMS) is connected and will be added beside it.");
+  s.addNotes(cams ? "Numbers are from one GEOS-CF forecast. The two-model slides put ECMWF CAMS beside it." : "Numbers are from one GEOS-CF forecast.");
   return s;
 }
 
@@ -242,6 +242,8 @@ function particleTitle(dom, day, lead) {
     "There are no good-day thresholds for chemistry yet. The tints only rank the targets.",
     "Target boxes are placeholders until the flight plans arrive.",
   ]);
+  s.addText(`Data credits: NASA GMAO (GEOS-CF); NOAA (RRFS, HRRR-Smoke, GFS).${cams ? ` Contains modified Copernicus Atmosphere Monitoring Service information ${brief.cycle.slice(0, 4)}; neither the European Commission nor ECMWF is responsible for any use that may be made of it.` : ""} Automated prototype, not an official NASA, NOAA or ECMWF product.`,
+    { x: MX, y: 5.82, w: W - 2 * MX, h: 0.6, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Data credits" });
 
   await write(deckPath);
 })().catch((e) => { console.error(e); process.exit(1); });

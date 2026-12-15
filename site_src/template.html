@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
 <title>FarmFlux forecast dashboard</title>
 <meta name="claude:search" content="Weather forecast dashboard for planning research flights over farmland in the US Midwest and California. It shows a stoplight table of precipitation, cloud, wind, temperature and soil conditions for each target area over five days, forecast maps by product and day, hourly time series for each target, a comparison of physics and AI weather models, and links to outside forecast resources. Light and dark themes, tabbed layout.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -109,6 +110,7 @@ table.plain th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .links ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .links li span { color: var(--muted); font-size: 13px; }
 footer { color: var(--muted); font-size: 12.5px; padding: 0 0 40px; }
+footer p { margin: 0 0 6px; max-width: 110ch; }
 [hidden] { display: none !important; }
 @media (max-width: 520px) { .draft { margin-left: 0; } h2 { font-size: 19px; } }
 </style>
@@ -130,7 +132,7 @@ footer { color: var(--muted); font-size: 12.5px; padding: 0 0 40px; }
 </header>
 <div class="wrap">
 <main id="main"><p class="sub">Loading forecast data.</p></main>
-<footer>Prototype for the FarmFlux forecasting team, built from public NOAA and ECMWF model data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</footer>
+<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it.</p></footer>
 </div>
 <script>
 "use strict";
@@ -538,7 +540,7 @@ addEventListener("keydown", (e) => {
   if (n >= 1 && n <= 3 && fig(`${p.id}_d${n}`)) { st.day = n; save(); render(); }
 });
 fetch("brief.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-  .then((j) => { B = j; if (!B.domains[st.dom]) st.dom = Object.keys(B.domains)[0]; render(); })
+  .then((j) => { B = j; if (!B.domains[st.dom]) st.dom = Object.keys(B.domains)[0]; for (const y of document.querySelectorAll(".yr")) y.textContent = B.cycle.slice(0, 4); render(); })
   .catch((e) => { $("#main").replaceChildren(el("p", { class: "sub" }, "The forecast data file (brief.json) could not be loaded. If you opened this page from a folder on disk, serve the folder over HTTP instead: python -m http.server")); });
 </script>
 </body>

@@ -10,6 +10,9 @@ Builds four things from one model cycle, using only free public data:
 Everything is an automated draft for the forecaster to check. Target boxes and
 thresholds are placeholders and live in one file, `farmflux/config.py`.
 
+This is a prototype under test. It is not an official NASA, NOAA or ECMWF product
+and must not be used for flight safety decisions.
+
 ## Run it
 
 ```bash
@@ -81,6 +84,21 @@ HYSPLIT note: NOAA publishes HYSPLIT-format forecast weather files, but the HYSP
 refuse forecast data without a registered copy. Registration is with NOAA ARL and is the
 forecaster's to do; the air paths here stand in until then.
 
+## The public site
+
+`.github/workflows/build-site.yml` builds everything on GitHub and publishes `site/` to GitHub Pages.
+It runs only when started by hand (Actions tab, "Build forecast site", "Run workflow"); the daily
+schedule in that file is commented out. The page carries a `noindex` tag so search engines do not list it.
+
+## Data credits
+
+- NOAA and the National Weather Service: HRRR, RRFS, REFS, GFS, AIGFS, HRRR-Cast, GOES imagery, the in-flight icing forecast, WPC charts and SPC outlooks.
+- NASA GMAO: GEOS-CF.
+- Station reports: Iowa Environmental Mesonet, Iowa State University.
+- ECMWF: figures marked IFS or AIFS are modified from ECMWF open-data products, © European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0.
+- CAMS: figures marked CAMS contain modified Copernicus Atmosphere Monitoring Service information. Neither the European Commission nor ECMWF is responsible for any use that may be made of it.
+- Coastlines and borders: Natural Earth.
+
 ## Code map
 
 | File | What it does |
@@ -117,6 +135,6 @@ forecaster's to do; the air paths here stand in until then.
 - The Now page is a snapshot from build time. It does not refresh by itself. At night the satellite frames are infrared, where low cloud and fog show poorly.
 - Icing on Days 1 to 3 is an estimate from RRFS, without severity. Layers are above sea level.
 - No automated tests yet. Figures use the Inter font when installed, otherwise DejaVu Sans.
-- Chemistry is one model (GEOS-CF) so far, with no good-day thresholds: the tints only rank the targets. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
+- Chemistry has no good-day thresholds: the tints only rank the targets. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
 - Air paths start at the centre of each box and follow a single wind level. They are a first look at transport, not a footprint.
-- The GitHub workflow has not been run since the chemistry, air path and current-condition steps were added.
+- The ECMWF open-data bucket sometimes refuses requests (HTTP 503). The build then skips those hours and says so, and the 12Z ECMWF run is not out until about 19:45 UTC, so an earlier build uses the newest run that is.

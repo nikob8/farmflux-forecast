@@ -416,8 +416,10 @@ const sides = {
     "Flight-day icing is NOAA's operational in-flight icing forecast: every 500 ft, a new run each hour, out to 18 hours.",
     "Icing on Days 1 to 3 is an estimate made here from RRFS cloud water below freezing. It shows where icing is possible and is not an official icing forecast.",
     "The Now slides are a snapshot from the time printed on them.",
-    "Smoke and dust come from RRFS and HRRR-Smoke. Air paths are computed here from model winds and are not a HYSPLIT run.",
+    "Smoke and dust: RRFS and HRRR-Smoke. Air paths: computed here from model winds, not HYSPLIT.",
   ]);
+  s.addText(`Data credits: NOAA and the National Weather Service; station reports via the Iowa Environmental Mesonet. ECMWF panels are modified from ECMWF open-data products, © ${brief.cycle.slice(0, 4)} ECMWF, licensed CC BY 4.0. Automated prototype, not an official NASA, NOAA or ECMWF product.`,
+    { x: MX, y: 6.4, w: W - 2 * MX, h: 0.55, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Data credits" });
 
   // backup
   divider("Backup", "Backup", "Numbers behind the table, remaining targets and extra maps");
