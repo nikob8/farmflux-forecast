@@ -32,9 +32,16 @@ SERIES = {"rrfs": "#257de0", "hrrr": "#f47230", "hrrrcast": "#00b894",
           "gfs": "#6a4ce2", "ifs": "#f2a600", "aifs": "#ee7fac", "aigfs": "#008a17"}
 
 
+def _fonts():
+    """Inter when it is installed, otherwise matplotlib's own DejaVu Sans (no warnings)."""
+    from matplotlib import font_manager
+    have = {f.name for f in font_manager.fontManager.ttflist}
+    return [f for f in ("Inter", "DejaVu Sans") if f in have] or ["sans-serif"]
+
+
 def setup():
     mpl.rcParams.update({
-        "font.family": ["Inter", "DejaVu Sans"],
+        "font.family": _fonts(),
         "font.size": 10.5,
         "axes.edgecolor": RULE, "axes.labelcolor": INK2, "axes.titleweight": "bold",
         "axes.spines.top": False, "axes.spines.right": False,
