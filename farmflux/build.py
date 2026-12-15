@@ -1,0 +1,247 @@
+"""Step 2 of a run: figures, the draft table and one JSON file that describes them.
+
+    python -m farmflux.build 2026121412 out/2026121412
+
+The deck builder and the website builder both read ``brief.json`` from the
+output folder, so slides and site always show the same thing.
+"""
+from __future__ import annotations
+
+import json
+import sys
+import warnings
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+
+from . import fetch, products, stats, style
+from .config import BRIEF_DOMAINS, CONUS, FLIGHT_WINDOW, N_DAYS, PANEL_HOURS, TH, UTC, Domain, day_date, \
+    fmt_local, panel_times, window_times
+from .cube import Run
+
+warnings.filterwarnings("ignore")
+
+EXTERNAL = {
+    "wpc": "https://www.wpc.ncep.noaa.gov/NationalForecastChart/staticmaps/noaad{n}.png",
+    "spc": "https://www.spc.noaa.gov/partners/outlooks/national/swody{n}.png",
+    "spc_json": "https://www.spc.noaa.gov/products/outlook/day{n}otlk_cat.nolyr.geojson",
+}
+
+
+def _try_run(key, cycle, dom, tag=""):
+    try:
+        r = Run(key, cycle, dom, tag)
+    except FileNotFoundError:
+        return None
+    return r
+
+
+def _manifest(cycle):
+    f = fetch.DATA / f"manifest_{cycle:%Y%m%d%H}.json"
+    return json.loads(f.read_text()) if f.exists() else {"models": {}}
+
+
+def _aigfs_cycle(man, cycle):
+    c = man.get("models", {}).get("aigfs", {}).get("cycle")
+    return datetime.strptime(c, "%Y-%m-%d %HZ").replace(tzinfo=UTC) if c else None
+
+
+# ------------------------------------------------------------ NOAA outlooks
+def fetch_external(cycle, out: Path) -> dict:
+    """WPC forecast charts and SPC outlooks, matched to briefing days by their valid dates."""
+    ext = {"images": [], "spc": {}}
+    (out / "noaa").mkdir(parents=True, exist_ok=True)
+    spc_by_day = {}
+    for n in (1, 2, 3):
+        try:
+            j = json.loads(fetch.http_get(EXTERNAL["spc_json"].format(n=n), tries=2))
+        except Exception:
+            continue
+        feats = j.get("features", [])
+        if not feats:
+            continue
+        p = feats[0]["properties"]
+        v0 = datetime.strptime(p["VALID"], "%Y%m%d%H%M").replace(tzinfo=UTC)
+        v1 = datetime.strptime(p["EXPIRE"], "%Y%m%d%H%M").replace(tzinfo=UTC)
+        for day in range(1, N_DAYS + 1):
+            mid = window_times(cycle, BRIEF_DOMAINS[0], day)[3]
+            if v0 <= mid < v1:
+                spc_by_day[day] = j
+                try:
+                    img = fetch.http_get(EXTERNAL["spc"].format(n=n), tries=2)
+                    f = out / "noaa" / f"spc_day{day}.png"
+                    f.write_bytes(img)
+                    ext["images"].append({"kind": "spc", "day": day, "file": f"noaa/{f.name}",
+                                          "valid": f"{v0:%HZ %-d %b} to {v1:%HZ %-d %b}"})
+                except Exception:
+                    pass
+    ext["spc"] = spc_by_day
+    # WPC charts carry their valid date in the picture only, so match by publication order
+    for n in (1, 2, 3):
+        try:
+            img = fetch.http_get(EXTERNAL["wpc"].format(n=n), tries=2)
+            f = out / "noaa" / f"wpc_chart{n}.png"
+            f.write_bytes(img)
+            ext["images"].append({"kind": "wpc", "n": n, "file": f"noaa/{f.name}"})
+        except Exception:
+            pass
+    return ext
+
+
+# ------------------------------------------------------------------- domain
+def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
+    d_out = out / dom.key
+    d_out.mkdir(parents=True, exist_ok=True)
+    hrrr, rrfs = _try_run("hrrr", cycle, dom), _try_run("rrfs", cycle, dom)
+    refs, eas = _try_run("refs", cycle, dom), _try_run("refs_eas", cycle, dom)
+    hcast = _try_run("hrrrcast", cycle, dom, "_m00")
+    gfs, ifs, aifs = (_try_run(k, cycle, dom) for k in ("gfs", "ifs", "aifs"))
+    ac = _aigfs_cycle(man, cycle)
+    aigfs = _try_run("aigfs", ac, dom) if ac else None
+
+    info = {"key": dom.key, "name": dom.name, "tz": dom.tz,
+            "targets": [{"key": t.key, "name": t.name, "note": t.note, "priority": t.priority, "box": t.box}
+                        for t in dom.targets],
+            "days": [], "figures": [], "table": {}}
+
+    # ---- draft table
+    cells = {}
+    for t in dom.targets:
+        info["table"][t.key] = {}
+        for day in range(1, N_DAYS + 1):
+            models, coarse = [], False
+            win = window_times(cycle, dom, day)
+            fine = [r for r in (hrrr, rrfs) if r is not None and r.has(win[-1]) and r.has(win[0])]
+            if fine:
+                models = [stats.day_numbers(r, t, cycle, day) for r in fine]
+            else:
+                coarse = True
+                for r in (gfs, ifs, aifs, aigfs):
+                    if r is None:
+                        continue
+                    n = stats.day_numbers(r, t, cycle, day, coarse=True)
+                    if n and r.key == "aigfs":       # 10 m wind only: keep it out of the wind vote
+                        for k in ("ws", "ws_min", "ws_max", "turn", "wd", "wlevel"):
+                            n.pop(k, None)
+                    models.append(n)
+            models = [m for m in models if m]
+            if not models:
+                continue
+            rn = stats.refs_numbers(refs, eas, t, cycle, day) if (refs is not None and not coarse) else None
+            spc = stats.spc_category(ext.get("spc"), t, day)
+            cell = stats.build_cell(models, coarse, rn, spc)
+            cells[(t.key, day)] = cell
+            info["table"][t.key][str(day)] = cell
+    for day in range(1, N_DAYS + 1):
+        d = day_date(cycle, dom, day)
+        info["days"].append({"day": day, "date": d.isoformat(), "label": f"{d.strftime('%a')} {d.day} {d.strftime('%b')}",
+                             "headline": stats.headline(dom, cells, day)})
+
+    # ---- figures
+    def add(fid, group, title, source, path, note=""):
+        if path is None:
+            return
+        info["figures"].append({"id": fid, "group": group, "title": title, "source": source, "note": note,
+                                "file": f"{dom.key}/{Path(path).name}"})
+
+    hrs = ", ".join(fmt_local(dom, t, with_day=False).replace(" " + t.astimezone(dom.zone).tzname(), "")
+                    for t in panel_times(cycle, dom, 1))
+    tzn = panel_times(cycle, dom, 1)[0].astimezone(dom.zone).tzname()
+    day_run = {}
+    for day in (1, 2, 3):
+        last = panel_times(cycle, dom, day)[-1]
+        day_run[day] = hrrr if (day == 1 and hrrr is not None and hrrr.has(last)) else rrfs
+    comp_run = {d: (rrfs if rrfs is not None and rrfs.has(window_times(cycle, dom, d)[-1]) else day_run[d])
+                for d in (1, 2, 3)}
+    avail = [d for d in (1, 2, 3) if comp_run[d] is not None and comp_run[d].has(window_times(cycle, dom, d)[-1])]
+
+    if avail:
+        add("flyable", "Overview", "Hours that meet the draft flight criteria", "RRFS",
+            products.flyable(comp_run, cycle, d_out / "flyable.png", days=avail),
+            "Dry, no ceiling below 5,000 ft, boundary-layer wind from 2 to 10 m/s.")
+    for day in (1, 2, 3):
+        run = day_run[day]
+        if run is None or not run.has(panel_times(cycle, dom, day)[-1]):
+            continue
+        g = f"Day {day}"
+        dl = info["days"][day - 1]["label"]
+        add(f"clouds_d{day}", g, f"Low cloud and precipitation, {dl}", run.init_label(),
+            products.clouds(run, cycle, day, d_out / f"clouds_d{day}.png"), f"{hrs} {tzn}")
+        add(f"ceiling_d{day}", g, f"Cloud ceiling, {dl}", run.init_label(),
+            products.ceiling(run, cycle, day, d_out / f"ceiling_d{day}.png"), f"{hrs} {tzn}")
+        add(f"pbl_d{day}", g, f"Boundary layer height and wind, {dl}", run.init_label(),
+            products.pblwind(run, cycle, day, d_out / f"pbl_d{day}.png"), f"{hrs} {tzn}")
+        if refs is not None and eas is not None and refs.has(window_times(cycle, dom, day)[3]):
+            add(f"refs_d{day}", g, f"Ensemble chance of rain and low ceilings, {dl}", refs.init_label(),
+                products.refs_probs(refs, eas, cycle, day, d_out / f"refs_d{day}.png"),
+                "Peak chance at any hour of the flight window.")
+        if day == 1:
+            runs = [r for r in (hrrr, rrfs, hcast) if r is not None and r.has(panel_times(cycle, dom, 1)[1])]
+            if len(runs) >= 2:
+                p, t = products.compare(runs, refs, eas, cycle, 1, d_out / "compare_d1.png")
+                add("compare_d1", g, f"Do the models agree? {dl}, {fmt_local(dom, t, with_day=False)}",
+                    ", ".join(r.label for r in runs) + (", REFS" if refs is not None else ""), p,
+                    "Same field from each model at the same time, plus the ensemble view.")
+    if avail:
+        add("steady", "Winds", "How steady is the wind through the flight window?", "RRFS",
+            products.steady(comp_run, cycle, d_out / "steady.png", days=avail),
+            "Dark bands are where the wind turns during the window, usually a front or trough passing.")
+    if rrfs is not None and rrfs.has(panel_times(cycle, dom, 3)[1]):
+        add("soil", "Soil", "Soil temperature, soil moisture and rain on the way", rrfs.init_label(),
+            products.soil(rrfs, cycle, d_out / "soil.png"))
+
+    # ---- target time series
+    times = [cycle + timedelta(hours=h) for h in range(1, 85)]
+    for t in dom.targets:
+        ser = {}
+        for r in (rrfs, hrrr):
+            if r is not None:
+                ser[r.key] = stats.series(r, t, times)
+        p = products.meteogram(t, dom, cycle, ser, d_out / f"meteogram_{t.key}.png")
+        add(f"meteogram_{t.key}", "Targets", f"{t.name}: three-day time series", "RRFS and HRRR", p, t.note)
+        if "rrfs" in ser and not ser["rrfs"].empty:
+            df = ser["rrfs"].drop(columns=["wlevel"], errors="ignore").round(2)
+            df.index = [i.strftime("%Y-%m-%dT%H:%MZ") for i in df.index]
+            (d_out / f"series_{t.key}.csv").write_text(df.to_csv())
+    return info
+
+
+def build(cycle: datetime, out: Path) -> dict:
+    style.setup()
+    out.mkdir(parents=True, exist_ok=True)
+    man = _manifest(cycle)
+    ext = fetch_external(cycle, out)
+    brief = {
+        "cycle": cycle.strftime("%Y-%m-%dT%H:%MZ"),
+        "cycle_label": f"{cycle:%HZ %a} {cycle.day} {cycle:%b %Y}",
+        "generated": datetime.now(UTC).strftime("%Y-%m-%dT%H:%MZ"),
+        "flight_window": list(FLIGHT_WINDOW), "panel_hours": list(PANEL_HOURS),
+        "thresholds": {k: getattr(TH, k) for k in TH.__dataclass_fields__},
+        "models": man.get("models", {}),
+        "external": ext["images"],
+        "domains": {},
+    }
+    for dom in BRIEF_DOMAINS:
+        brief["domains"][dom.key] = build_domain(dom, cycle, out, man, ext)
+        print("built", dom.key, len(brief["domains"][dom.key]["figures"]), "figures", flush=True)
+
+    # extended outlook: physics and AI global models side by side
+    ac = _aigfs_cycle(man, cycle)
+    runs = [r for r in (_try_run("gfs", cycle, CONUS), _try_run("ifs", cycle, CONUS), _try_run("aifs", cycle, CONUS),
+                        _try_run("aigfs", ac, CONUS) if ac else None) if r is not None]
+    if runs:
+        (out / "extended").mkdir(exist_ok=True)
+        p = products.extended(runs, cycle, out / "extended" / "global_d456.png", brief_dom=BRIEF_DOMAINS[0])
+        brief["extended"] = {"file": "extended/global_d456.png",
+                             "title": "Days 4 to 6: physics models and AI models side by side",
+                             "source": ", ".join(r.init_label() for r in runs)}
+    (out / "brief.json").write_text(json.dumps(stats.jsonable(brief), indent=1))
+    return brief
+
+
+if __name__ == "__main__":
+    c = datetime.strptime(sys.argv[1], "%Y%m%d%H").replace(tzinfo=UTC)
+    o = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("out") / sys.argv[1]
+    b = build(c, o)
+    print("done:", o)

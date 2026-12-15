@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FarmFlux forecast dashboard</title>
+<meta name="claude:search" content="Weather forecast dashboard for planning research flights over farmland in the US Midwest and California. It shows a stoplight table of rain, cloud, wind, temperature and soil conditions for each target area over five days, forecast maps by product and day, hourly time series for each target, a comparison of physics and AI weather models, and links to outside forecast resources. Light and dark themes, tabbed layout.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* layout: a sticky header with run stamp and view tabs, then one working view at a time */
+  --bg: #f4f6f8; --surface: #ffffff; --ink: #1c2430; --muted: #5b6675; --line: #d9dee5;
+  --accent: #8a5a2b; --accent-ink: #ffffff; --chip: #e9edf2;
+  --good: #2e9e44; --warn: #f2b90f; --bad: #d8433b; --cu: #3c8dd9;
+  --good-soft: #bfe3c6; --warn-soft: #fae7a8; --bad-soft: #f3c3bf;
+  --paper: #ffffff;
+  --display: "Archivo", "Arial Narrow", Arial, sans-serif;
+  --body: "IBM Plex Sans", "Segoe UI", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151d; --surface: #18212c; --ink: #e6ebf1; --muted: #9aa6b4; --line: #2b3745;
+    --accent: #d6a36b; --accent-ink: #1c1206; --chip: #222d3a;
+    --good-soft: #2c5a39; --warn-soft: #6a5a1c; --bad-soft: #6a2f2b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151d; --surface: #18212c; --ink: #e6ebf1; --muted: #9aa6b4; --line: #2b3745;
+  --accent: #d6a36b; --accent-ink: #1c1206; --chip: #222d3a;
+  --good-soft: #2c5a39; --warn-soft: #6a5a1c; --bad-soft: #6a2f2b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: 20px; font-weight: 700; letter-spacing: .01em; }
+h2 { font-size: 22px; font-weight: 700; }
+h3 { font-size: 15px; font-weight: 600; }
+p { margin: 0; }
+a { color: var(--accent); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 20px; }
+header.top { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--line); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 12px 0 8px; }
+.stamp { color: var(--muted); font-size: 13px; }
+.draft { margin-left: auto; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: var(--warn-soft); color: var(--ink); }
+nav.tabs { display: flex; gap: 2px; overflow-x: auto; }
+nav.tabs a { padding: 8px 14px; text-decoration: none; color: var(--muted); font-weight: 500; border-bottom: 3px solid transparent; white-space: nowrap; }
+nav.tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+main { padding: 22px 0 60px; display: flex; flex-direction: column; gap: 22px; }
+.row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--chip); padding: 4px; border-radius: 10px; }
+.seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 7px; cursor: pointer; color: var(--muted); font-weight: 500; }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+.seg button:disabled { opacity: .4; cursor: default; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sub { color: var(--muted); font-size: 13.5px; max-width: 75ch; }
+.scroll { overflow-x: auto; }
+/* stoplight table */
+table.stop { border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; min-width: 900px; width: 100%; }
+table.stop th { font-weight: 600; font-size: 13px; color: var(--muted); padding: 2px 4px; }
+table.stop th.day { color: var(--ink); font-family: var(--display); font-size: 14px; text-align: center; }
+table.stop th.gap, table.stop td.gap { width: 10px; padding: 0; }
+table.stop td.name { text-align: left; white-space: nowrap; padding: 6px 10px; background: var(--chip); border-radius: 6px; }
+table.stop td.name b { font-family: var(--display); font-size: 15px; }
+table.stop td.name span { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+table.stop td.c { padding: 0; }
+table.stop td.c button { width: 100%; min-width: 34px; height: 36px; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
+.s0 { background: var(--good); color: #fff; } .s1 { background: var(--warn); color: #1c2430; } .s2 { background: var(--bad); color: #fff; }
+.s0.soft { background: var(--good-soft); color: var(--ink); } .s1.soft { background: var(--warn-soft); color: var(--ink); } .s2.soft { background: var(--bad-soft); color: var(--ink); }
+.scu { background: var(--cu); color: #fff; } .sn { background: var(--chip); color: var(--ink); font-weight: 500 !important; }
+table.stop td.c button.sel { outline: 3px solid var(--ink); outline-offset: 1px; }
+.key { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
+.key i { display: inline-block; width: 13px; height: 13px; border-radius: 3px; vertical-align: -2px; margin-right: 6px; }
+.heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.heads div { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; }
+.heads b { display: block; font-family: var(--display); font-size: 14px; margin-bottom: 2px; }
+.detail { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+.detail dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 18px; margin: 0; }
+.detail dt { font-size: 12.5px; color: var(--muted); } .detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+figure .paper { background: var(--paper); border-radius: 8px; padding: 8px; border: 1px solid var(--line); }
+figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+figcaption { color: var(--muted); font-size: 13px; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+table.plain { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+table.plain th, table.plain td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+table.plain th { color: var(--muted); font-weight: 600; font-size: 13px; }
+.links { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.links ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.links li span { color: var(--muted); font-size: 13px; }
+footer { color: var(--muted); font-size: 12.5px; padding: 0 0 40px; }
+[hidden] { display: none !important; }
+@media (max-width: 520px) { .draft { margin-left: 0; } h2 { font-size: 19px; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="bar">
+      <h1>FarmFlux forecast dashboard</h1>
+      <span class="stamp" id="stamp">Loading the latest run</span>
+      <div class="seg" id="domseg" role="group" aria-label="Region"></div>
+      <span class="draft">Automated draft · prototype</span>
+    </div>
+    <nav class="tabs" id="tabs" aria-label="Views">
+      <a href="#overview">Overview</a><a href="#maps">Maps</a><a href="#targets">Targets</a>
+      <a href="#outlook">Days 4 to 6</a><a href="#links">Links</a><a href="#method">Method</a>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+<main id="main"><p class="sub">Loading forecast data.</p></main>
+<footer>Prototype for the FarmFlux forecasting team, built from public NOAA and ECMWF model data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</footer>
+</div>
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const el = (tag, attrs = {}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "html") n.innerHTML = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : document.createTextNode(k));
+  return n;
+};
+const r0 = (v) => (v == null ? "–" : String(Math.round(v)));
+const f1 = (v) => (v == null ? "–" : v.toFixed(1));
+const compass = (d) => (d == null ? "" : ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"][Math.round(d / 22.5) % 16]);
+const CAT = ["favorable", "marginal", "unfavorable"];
+const S_SHORT = { frozen: "frozen", dry: "dry", moist: "moist", wet: "wet", "rain-wetted": "rain" };
+const MODEL = { rrfs: "RRFS", hrrr: "HRRR", refs: "REFS", refs_eas: "REFS", hrrrcast: "HRRR-Cast (AI)", gfs: "GFS", ifs: "ECMWF IFS", aifs: "ECMWF AIFS (AI)", aigfs: "AIGFS (AI)" };
+const PRODUCTS = [
+  { id: "clouds", name: "Cloud and rain", perDay: true }, { id: "ceiling", name: "Ceilings", perDay: true },
+  { id: "pbl", name: "Boundary layer and wind", perDay: true }, { id: "refs", name: "Ensemble chances", perDay: true },
+  { id: "compare_d1", name: "Model agreement" }, { id: "flyable", name: "Flyable hours" },
+  { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
+];
+let B = null;
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null };
+try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target })); } catch (e) {} };
+const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
+const fig = (id) => dom().figures.find((f) => f.id === id);
+const view = () => (["overview", "maps", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+
+function figure(f, alt) {
+  if (!f) return el("p", { class: "sub" }, "This product is not available for this run.");
+  return el("figure", {},
+    el("div", { class: "paper" }, el("img", { src: f.file, alt: alt || f.title, loading: "lazy" })),
+    el("figcaption", {}, [f.source, f.note].filter(Boolean).join(" · ")));
+}
+function seg(items, current, onpick, label) {
+  return el("div", { class: "seg", role: "group", "aria-label": label },
+    items.map((it) => el("button", { type: "button", "aria-pressed": String(it.id === current), disabled: it.disabled || false, onclick: () => onpick(it.id) }, it.name)));
+}
+function statusBtn(cat, text, soft, split, label, key) {
+  const cls = cat == null ? "sn" : "s" + cat + (soft ? " soft" : "");
+  return el("button", { type: "button", class: cls + (st.cell === key ? " sel" : ""), title: label, "aria-label": label,
+    onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, text + (split ? "?" : ""));
+}
+
+function overview() {
+  const d = dom();
+  const tbl = el("table", { class: "stop" });
+  const h1 = el("tr", {}, el("th", {}));
+  const h2 = el("tr", {}, el("th", {}));
+  for (const day of d.days) {
+    h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "5" }, `Day ${day.day} · ${day.label}`));
+    h2.append(el("th", { class: "gap" }), ..."PCWTS".split("").map((k) => el("th", {}, k)));
+  }
+  tbl.append(el("thead", {}, h1, h2));
+  const body = el("tbody");
+  for (const t of d.targets) {
+    const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
+    for (const day of d.days) {
+      const c = (d.table[t.key] || {})[String(day.day)];
+      tr.append(el("td", { class: "gap" }));
+      const key = `${t.key}|${day.day}`;
+      if (!c) { for (let i = 0; i < 5; i++) tr.append(el("td", { class: "c" }, el("button", { class: "sn", disabled: true }, "–"))); continue; }
+      const soft = c.coarse, w = `${t.name}, day ${day.day}: `;
+      tr.append(el("td", { class: "c" }, statusBtn(c.P.cat, r0(c.P.share), soft, c.P.split, `${w}precipitation ${CAT[c.P.cat] || "no data"}, rain on ${r0(c.P.share)}% of the box`, key)));
+      const cb = c.C.cu ? el("button", { type: "button", class: "scu" + (st.cell === key ? " sel" : ""), title: `${w}fair-weather cumulus flag, low cloud ${r0(c.C.lcc)}%`, onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, "Cu")
+        : statusBtn(c.C.cat, r0(c.C.lcc), soft, c.C.split, `${w}clouds ${CAT[c.C.cat] || "no data"}, low cloud ${r0(c.C.lcc)}%`, key);
+      tr.append(el("td", { class: "c" }, cb));
+      tr.append(el("td", { class: "c" }, statusBtn(c.W.cat, r0(c.W.ws), soft, c.W.split, `${w}wind ${CAT[c.W.cat] || "no data"}, ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}`, key)));
+      tr.append(el("td", { class: "c" }, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}${c.T.label || ""}, maximum ${f1(c.T.tmax)} °C`, key)));
+      tr.append(el("td", { class: "c" }, statusBtn(null, S_SHORT[c.S.label] || "–", false, false, `${w}soil ${c.S.label || "no data"}`, key)));
+    }
+    body.append(tr);
+  }
+  tbl.append(body);
+  const out = [el("section", { class: "card" },
+    el("h2", {}, `${d.name}: five-day draft outlook`),
+    el("p", { class: "sub" }, "Each cell covers the 10:00 to 16:00 local flight window over one target box. P shows the share of the box with rain (%), C low cloud cover (%), W boundary-layer wind (m/s), T the afternoon maximum (°C) and S the soil state. Select a cell to see the numbers behind it."),
+    el("div", { class: "scroll" }, tbl),
+    el("div", { class: "key" },
+      el("span", {}, el("i", { style: "background:var(--good)" }), "favorable"), el("span", {}, el("i", { style: "background:var(--warn)" }), "marginal"),
+      el("span", {}, el("i", { style: "background:var(--bad)" }), "unfavorable"), el("span", {}, el("i", { style: "background:var(--cu)" }), "fair-weather cumulus flag"),
+      el("span", {}, el("i", { style: "background:var(--good-soft)" }), "lighter: days 4 and 5, global models only"), el("span", {}, "? models disagree")),
+    st.cell ? detail() : null,
+    el("div", { class: "heads" }, d.days.map((day) => el("div", {}, el("b", {}, `Day ${day.day} · ${day.label}`), day.headline))))];
+  out.push(el("section", { class: "card" }, el("h2", {}, "Where and when the draft criteria are met"),
+    el("p", { class: "sub" }, "Hours in the flight window that are dry, free of ceilings below 5,000 ft and have 2 to 10 m/s of boundary-layer wind. Outlines show which limit is in the way."), figure(fig("flyable"))));
+  const wpc = B.external.filter((e) => e.kind === "wpc"), spc = B.external.filter((e) => e.kind === "spc");
+  if (wpc.length) out.push(el("section", { class: "card" }, el("h2", {}, "National picture from NOAA"),
+    el("p", { class: "sub" }, "Weather Prediction Center forecast charts and Storm Prediction Center convective outlooks, as issued when this page was built. Valid dates are printed on each image."),
+    el("div", { class: "heads" }, [...wpc, ...spc].map((e) => el("div", { class: "paper", style: "padding:6px;background:var(--paper)" }, el("img", { src: e.file, alt: e.kind === "wpc" ? "WPC national forecast chart" : `SPC convective outlook, day ${e.day}`, style: "max-width:100%;display:block", loading: "lazy" }))))));
+  return out;
+}
+function detail() {
+  const [tk, dayN] = st.cell.split("|");
+  const d = dom(), t = d.targets.find((x) => x.key === tk), day = d.days.find((x) => String(x.day) === dayN);
+  const c = (d.table[tk] || {})[dayN];
+  if (!c || !t) return null;
+  const pill = (cat) => el("span", { class: "pill " + (cat == null ? "sn" : "s" + cat + (c.coarse ? " soft" : "")) }, cat == null ? "no data" : CAT[cat]);
+  const rows = (c.numbers || []).map((m) => el("tr", {}, el("td", {}, MODEL[m.model] || m.model), el("td", {}, r0(m.wet_share)), el("td", {}, r0(m.lcc)),
+    el("td", {}, r0(m.ceil3)), el("td", {}, f1(m.ws)), el("td", {}, compass(m.wd)), el("td", {}, r0(m.turn)), el("td", {}, r0(m.hpbl)), el("td", {}, f1(m.tmax))));
+  return el("div", { class: "detail" },
+    el("div", { class: "row" }, el("h3", {}, `${t.name} · Day ${day.day}, ${day.label}`),
+      el("button", { class: "btn", type: "button", onclick: () => { st.day = Math.min(3, day.day); st.product = "clouds"; save(); location.hash = "maps"; } }, "Open the maps"),
+      el("button", { class: "btn", type: "button", onclick: () => { st.target = t.key; save(); location.hash = "targets"; } }, "Open the time series")),
+    el("dl", {},
+      el("div", {}, el("dt", {}, "Precipitation"), el("dd", {}, pill(c.P.cat), ` rain on ${r0(c.P.share)}% of the box, mean ${f1(c.P.rain_mm)} mm` + (c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : "") + (c.P.spc ? `, SPC ${c.P.spc}` : ""))),
+      el("div", {}, el("dt", {}, "Clouds"), el("dd", {}, pill(c.C.cat), ` low cloud ${r0(c.C.lcc)}%` + (c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : "") + (c.C.cu ? ", fair-weather cumulus flag" : ""))),
+      el("div", {}, el("dt", {}, "Wind"), el("dd", {}, pill(c.W.cat), ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
+      el("div", {}, el("dt", {}, "Temperature"), el("dd", {}, `${c.T.label || "–"}, maximum ${f1(c.T.tmax)} °C` + (c.T.tsoil != null ? `, soil ${f1(c.T.tsoil)} °C` : ""))),
+      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null ? `, ${f1(c.S.rain_prior)} mm of model rain in the ${c.S.prior_hours} h before` : "")))),
+    rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Rain, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
+}
+
+function maps() {
+  const d = dom();
+  const p = PRODUCTS.find((x) => x.id === st.product) || PRODUCTS[0];
+  const id = p.perDay ? `${p.id}_d${st.day}` : p.id;
+  const days = d.days.slice(0, 3).map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !p.perDay || !fig(`${p.id}_d${x.day}`) }));
+  return [el("section", { class: "card" },
+    el("h2", {}, (fig(id) || {}).title || p.name),
+    el("div", { class: "row" }, seg(PRODUCTS, p.id, (v) => { st.product = v; save(); render(); }, "Product")),
+    el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"),
+      el("span", { class: "sub" }, p.perDay ? "Left and right arrow keys change the day." : "This product shows all three days in one figure.")),
+    figure(fig(id)))];
+}
+function targets() {
+  const d = dom();
+  if (!d.targets.find((t) => t.key === st.target)) st.target = d.targets[0].key;
+  const t = d.targets.find((x) => x.key === st.target);
+  const rows = d.days.map((day) => {
+    const c = (d.table[t.key] || {})[String(day.day)];
+    if (!c) return null;
+    const pill = (cat, txt) => el("span", { class: "pill " + (cat == null ? "sn" : "s" + cat + (c.coarse ? " soft" : "")) }, txt);
+    return el("tr", {}, el("td", {}, `Day ${day.day} · ${day.label}`), el("td", {}, pill(c.P.cat, r0(c.P.share) + "%")), el("td", {}, c.C.cu ? el("span", { class: "pill scu" }, "Cu") : pill(c.C.cat, r0(c.C.lcc) + "%")),
+      el("td", {}, pill(c.W.cat, `${f1(c.W.ws)} m/s ${compass(c.W.wd)}`)), el("td", {}, r0(c.W.turn) + "°"), el("td", {}, r0(c.hpbl)), el("td", {}, `${f1(c.T.tmax)} (${c.T.label || "–"})`), el("td", {}, c.S.label || "–"), el("td", {}, c.models.map((m) => MODEL[m] || m).join(", ")));
+  });
+  return [el("section", { class: "card" },
+    el("h2", {}, `${t.name}: hour by hour`),
+    el("div", { class: "row" }, seg(d.targets.map((x) => ({ id: x.key, name: x.key })), t.key, (v) => { st.target = v; save(); render(); }, "Target"), el("span", { class: "sub" }, t.note + ". The box is a placeholder until the flight plans arrive.")),
+    figure(fig(`meteogram_${t.key}`)),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Day", "Rain, % of box", "Low cloud", "Wind", "Turning", "PBL, m", "Max temp, °C", "Soil", "Models"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))))];
+}
+function outlook() {
+  const ai = [
+    ["ECMWF AIFS", "Global, 0.25°, 6-hourly to 15 days", "In this build", "Free open data on AWS. Has rain, cloud layers, 10 m and 100 m wind."],
+    ["NOAA AIGFS", "Global, 0.25°, 6-hourly to 16 days", "In this build", "Free on AWS. Rain, pressure and 10 m wind, no cloud. Runs usually reach AWS 7.5 to 8.5 h after their start time; the 12Z test run took 14.5 h."],
+    ["NOAA HRRR-Cast", "US, 3 km, hourly to 48 h, 9 members", "In this build (Day 1 comparison)", "Experimental. Free on AWS. The 12Z run finished about 8.5 h after its start time on the test day."],
+    ["StormNet", "US severe weather, to 14 days", "Link only", "Free to view on its website. Data access is a paid service."],
+    ["Google WeatherNext", "Global, 0.25°, 6-hourly to 15 days, 64 members", "Not included", "Real-time data needs an approved request to Google."],
+    ["NVIDIA Earth-2 models", "Open model weights", "Not included", "We would have to run them ourselves on a GPU."],
+  ];
+  return [el("section", { class: "card" },
+    el("h2", {}, B.extended ? B.extended.title : "Days 4 to 6"),
+    el("p", { class: "sub" }, "Two physics models (GFS, ECMWF IFS) beside two AI models (ECMWF AIFS, NOAA AIGFS) at midday Central. Where all four agree, the outlook deserves more trust."),
+    B.extended ? figure(B.extended) : el("p", { class: "sub" }, "Not available for this run.")),
+  el("section", { class: "card" }, el("h2", {}, "AI forecast models and how this page uses them"),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "What it is", "Status here", "Access"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ai.map((r) => el("tr", {}, r.map((c, i) => el("td", {}, i === 0 ? el("b", {}, c) : c))))))))];
+}
+const LINKS = [
+  ["Synoptic picture and outlooks", [
+    ["WPC national forecast charts", "https://www.wpc.ncep.noaa.gov/NationalForecastChart/staticmaps/", "fronts and weather type"],
+    ["SPC convective outlooks", "https://www.spc.noaa.gov/products/outlook/", "thunderstorm risk, days 1 to 8"],
+    ["SPC fire weather outlooks", "https://www.spc.noaa.gov/products/fire_wx/", ""],
+    ["WPC rainfall forecasts", "https://www.wpc.ncep.noaa.gov/qpf/qpf2.shtml", ""]]],
+  ["Model viewers", [
+    ["NOAA GSL RRFS graphics", "https://rapidrefresh.noaa.gov/RRFS/", ""],
+    ["HRRR-Cast viewer", "https://gsl.noaa.gov/hrrrcast/", "NOAA's experimental AI model"],
+    ["StormNet", "https://stormnet.ai/", "AI severe weather outlooks"],
+    ["SPC experimental model pages", "https://www.spc.noaa.gov/exper/", ""],
+    ["NSSL convection-allowing models", "https://cams.nssl.noaa.gov/", ""],
+    ["College of DuPage satellite and radar", "https://weather.cod.edu/satrad/", ""]]],
+  ["Soil, drought and crops", [
+    ["US Drought Monitor, High Plains", "https://droughtmonitor.unl.edu/CurrentMap/StateDroughtMonitor.aspx?High_Plains", ""],
+    ["Evaporative Demand Drought Index", "https://www.drought.gov/data-maps-tools/evaporative-demand-drought-index-eddi", ""],
+    ["CPC soil moisture monitoring", "https://www.cpc.ncep.noaa.gov/products/Soilmst_Monitoring/US/US_Soil-Moisture-Monthly.php", ""],
+    ["Regional mesonet soil temperature maps", "https://www.drought.gov/data-maps-tools/regional-mesonet-program-rmp-soil-temperature-maps", ""],
+    ["NCRFC soil temperature and frost depth", "https://www.weather.gov/ncrfc/LMI_SoilTemperatureDepthMaps", ""],
+    ["USDA NASS crop progress", "https://www.nass.usda.gov/Quick_Stats/", "planting progress by state"]]],
+  ["Air quality, smoke and dust", [
+    ["NWS air quality forecast guidance", "https://airquality.weather.gov/", "ozone, PM2.5, smoke, dust"],
+    ["NOAA AerosolWatch", "https://www.star.nesdis.noaa.gov/smcd/spb/aq/AerosolWatch/", ""],
+    ["NOAA biomass burning emissions (GBBEPx)", "https://www.ospo.noaa.gov/products/land/gbbepx/", ""],
+    ["HAQAST data and tools", "https://haqast.org/data-and-tools/#tools", ""]]],
+  ["Observed rain and wind", [
+    ["NOAA water and observed precipitation", "https://water.noaa.gov/", ""],
+    ["Iowa Environmental Mesonet", "https://mesonet.agron.iastate.edu/", "station data and wind roses"],
+    ["High Plains climate maps", "https://hprcc.unl.edu/maps.php?map=ACISClimateMaps", ""]]],
+  ["FarmFlux", [
+    ["FarmFlux mission page", "https://espo.nasa.gov/farmflux", ""],
+    ["FarmFlux maps", "https://farmflux.gitlab.io/farmfluxmaps/", "emissions, GEOS-CF and trajectories"],
+    ["NASA airborne science tracker", "https://airbornescience.nasa.gov/tracker/", ""]]],
+];
+function links() {
+  return [el("section", { class: "card" }, el("h2", {}, "Outside forecast resources"),
+    el("p", { class: "sub" }, "A first pass at the link library from the forecaster's notes. Links open in a new tab."),
+    el("div", { class: "links" }, LINKS.map(([g, items]) => el("div", {}, el("h3", {}, g), el("ul", {}, items.map(([n, u, note]) => el("li", {}, el("a", { href: u, target: "_blank", rel: "noopener" }, n), note ? el("span", {}, " · " + note) : null)))))))];
+}
+function method() {
+  const th = B.thresholds;
+  const runs = Object.entries(B.models).filter(([k, v]) => v && v.cycle && k !== "refs_eas").map(([k, v]) => el("tr", {}, el("td", {}, MODEL[k] || k), el("td", {}, v.cycle), el("td", {}, v.hours ? `${v.hours[0]} to ${v.hours[1]} h` : "–"), el("td", {}, v.failed ? `${v.failed} files missing` : "complete")));
+  const rule = [
+    ["P", `Share of the box with ${th.wet_mm} mm of rain or ${th.refl_dbz} dBZ of radar echo`, `under ${th.p_green_max}%`, `${th.p_green_max} to ${th.p_red_min}%, or an SPC thunderstorm area`, `${th.p_red_min}% or more, or SPC slight risk and above`],
+    ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft} ft over ${th.c_red_share}% or more`],
+    ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s and turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
+    ["T, S", "Afternoon maximum; soil temperature, moisture and recent rain", "categories only", "", ""],
+  ];
+  return [el("section", { class: "card" }, el("h2", {}, "How the draft table is made"),
+    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. Target boxes are placeholders. T and S carry no colour judgement until the team defines what favorable means for them."),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Column", "Measured in the flight window", "Favorable", "Marginal", "Unfavorable"].map((h) => el("th", {}, h)))), el("tbody", {}, rule.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))))))),
+  el("section", { class: "card" }, el("h2", {}, "Model runs on this page"),
+    el("p", { class: "sub" }, "Day 1 combines HRRR and RRFS with REFS ensemble probabilities. Days 2 and 3 use RRFS. Days 4 and 5 use the vote of the global models."),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Run", "Forecast hours used", "Status"].map((h) => el("th", {}, h)))), el("tbody", {}, runs))))];
+}
+function render() {
+  if (!B) return;
+  const v = view();
+  for (const a of document.querySelectorAll("#tabs a")) a.getAttribute("href") === "#" + v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  $("#stamp").textContent = `${B.cycle_label} model runs · built ${B.generated.replace("T", " ").replace("Z", " UTC")}`;
+  const ds = $("#domseg"); ds.replaceChildren(...Object.values(B.domains).map((d) => el("button", { type: "button", "aria-pressed": String(d.key === dom().key), onclick: () => { st.dom = d.key; st.cell = null; save(); render(); } }, d.name)));
+  $("#main").replaceChildren(...({ overview, maps, targets, outlook, links, method })[v]().filter(Boolean));
+}
+addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
+addEventListener("keydown", (e) => {
+  if (view() !== "maps" || !["ArrowLeft", "ArrowRight"].includes(e.key) || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  const p = PRODUCTS.find((x) => x.id === st.product);
+  if (!p || !p.perDay) return;
+  const n = st.day + (e.key === "ArrowRight" ? 1 : -1);
+  if (n >= 1 && n <= 3 && fig(`${p.id}_d${n}`)) { st.day = n; save(); render(); }
+});
+fetch("brief.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  .then((j) => { B = j; if (!B.domains[st.dom]) st.dom = Object.keys(B.domains)[0]; render(); })
+  .catch((e) => { $("#main").replaceChildren(el("p", { class: "sub" }, "The forecast data file (brief.json) could not be loaded. If you opened this page from a folder on disk, serve the folder over HTTP instead: python -m http.server")); });
+</script>
+</body>
+</html>

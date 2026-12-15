@@ -1,0 +1,9 @@
+.venv/
+data/
+out/
+site/
+scratch/
+deliver/
+deck/node_modules/
+__pycache__/
+*.pyc

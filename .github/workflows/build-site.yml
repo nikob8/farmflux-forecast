@@ -1,0 +1,62 @@
+# Builds the briefing and, once the repository is public with Pages turned on, publishes site/.
+# It runs only when started by hand (Actions tab, "Run workflow") until the schedule below is switched on.
+# To publish: make the repository public, then Settings > Pages > Source: GitHub Actions.
+name: Build forecast site
+on:
+  workflow_dispatch:
+    inputs:
+      cycle:
+        description: "Model cycle as YYYYMMDDHH (UTC). Empty means the newest 12Z run at least 5 hours old."
+        required: false
+  # Daily schedule, off for now. Check the times against the briefing hour and daylight saving first.
+  # schedule:
+  #   - cron: "0 17 * * *"    # 17:00 UTC, after the 12Z HRRR, RRFS, REFS and GFS runs are on AWS
+  #   - cron: "45 19 * * *"   # 19:45 UTC, after the 12Z ECMWF runs arrive
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - run: npm ci
+        working-directory: deck
+      - run: ./run_briefing.sh "${{ github.event.inputs.cycle }}"
+      - name: Add the deck to the site
+        run: cp out/*/FarmFlux_weather_briefing_*.pptx site/ || true
+      - name: Keep the deck and site as a downloadable result
+        uses: actions/upload-artifact@v4
+        with:
+          name: briefing
+          path: |
+            site
+            out/*/brief.json
+          retention-days: 7
+      - uses: actions/upload-pages-artifact@v3
+        if: ${{ !github.event.repository.private }}
+        with:
+          path: site
+  deploy:
+    needs: build
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
