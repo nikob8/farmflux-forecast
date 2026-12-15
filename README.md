@@ -39,7 +39,7 @@ buckets on AWS. Only the fields needed are downloaded, using the GRIB index file
 |---|---|---|---|
 | HRRR, 3 km, 48 h | Day 1, part of Day 2 | `noaa-hrrr-bdp-pds` | 13:46 UTC |
 | RRFS, 3 km, 84 h | Days 1 to 3 | `noaa-rrfs-ops-pds` | 15:34 UTC |
-| REFS ensemble, 60 h | rain and ceiling chances, Days 1 and 2 | `noaa-rrfs-ops-pds` | 15:38 UTC |
+| REFS ensemble, 60 h | precipitation and ceiling chances, Days 1 and 2 | `noaa-rrfs-ops-pds` | 15:38 UTC |
 | GFS, 0.25 degrees | Days 4 to 6 | `noaa-gfs-bdp-pds` | 16:18 UTC |
 | ECMWF AIFS (AI) | Days 4 to 6 | `ecmwf-forecasts` | 17:31 UTC |
 | ECMWF IFS | Days 4 to 6 | `ecmwf-forecasts` | 19:34 UTC |
@@ -69,6 +69,7 @@ WPC charts and SPC outlooks are downloaded from the NOAA websites at build time.
 ## Known limits of this first version
 
 - Target boxes are rough rectangles, not the flight plans.
+- Precipitation is the model total of rain, snow, sleet and freezing rain (liquid equivalent); the types are not separated yet.
 - T and S are categories only; nothing decides yet whether they are favorable.
 - The 2 m/s wind minimum marks calm California valley days as unfavorable.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.

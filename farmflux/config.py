@@ -141,8 +141,9 @@ def fh_of(cycle: datetime, valid: datetime) -> int:
 # Starting proposals only. They are meant to be tuned with the flight scientists.
 @dataclass
 class Thresholds:
-    # P: share of the target box that gets measurable rain in the flight window (%)
-    wet_mm: float = 0.25           # "measurable" hourly/window rain
+    # P: share of the target box that gets measurable precipitation in the flight window (%).
+    # Precipitation is the model total (APCP): rain, snow, sleet and freezing rain together, as liquid equivalent.
+    wet_mm: float = 0.25           # "measurable" hourly/window precipitation
     refl_dbz: float = 20.0         # echo counted as precipitation
     p_green_max: float = 10.0
     p_red_min: float = 40.0

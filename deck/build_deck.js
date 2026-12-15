@@ -33,8 +33,8 @@ const THEME = {
 const HEX = THEME.colors;
 const SOFT = ["BFE3C6", "FAE7A8", "F3C3BF"];      // lighter status fills for the low-confidence days
 const TINT_T = { cold: "DCE8F7", cool: "EAF0F6", warm: "FBE6D4", hot: "F6CDB5" };
-const TINT_S = { frozen: "DCE8F7", dry: "F1E7CF", moist: "DDEEDD", wet: "C3E3DF", "rain-wetted": "B5DDE9" };
-const S_SHORT = { frozen: "frozen", dry: "dry", moist: "moist", wet: "wet", "rain-wetted": "rain" };
+const TINT_S = { frozen: "DCE8F7", dry: "F1E7CF", moist: "DDEEDD", wet: "C3E3DF", "recent precip": "B5DDE9" };
+const S_SHORT = { frozen: "frozen", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
 
 const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE";                      // 13.33 x 7.5 in
@@ -182,7 +182,7 @@ function stoplightSlide(sec, dom) {
       row.push(statusCell(c.W.cat, r0(c.W.ws), soft, c.W.split));
       row.push({ text: c.T.tmax === null ? "–" : `${Math.round(c.T.tmax)}°`, options: { fill: { color: TINT_T[c.T.label] || HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", margin: 0 } });
       row.push({ text: S_SHORT[c.S.label] || "–", options: { fill: { color: TINT_S[c.S.label] || HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", fontSize: 10, margin: 0 } });
-      notes.push(`${t.key} day ${d.day}: rain on ${r0(c.P.share)}% of box (${(c.P.rain_mm ?? 0).toFixed(1)} mm mean${c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : ""}${c.P.spc ? `, SPC ${c.P.spc}` : ""}); low cloud ${r0(c.C.lcc)}%${c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : ""}; wind ${c.W.ws != null ? c.W.ws.toFixed(1) : "–"} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)} deg; max temp ${c.T.tmax != null ? c.T.tmax.toFixed(1) : "–"} C; soil ${c.S.label || "–"}; models ${c.models.join(", ")}.`);
+      notes.push(`${t.key} day ${d.day}: precipitation on ${r0(c.P.share)}% of box (${(c.P.rain_mm ?? 0).toFixed(1)} mm mean${c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : ""}${c.P.spc ? `, SPC ${c.P.spc}` : ""}); low cloud ${r0(c.C.lcc)}%${c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : ""}; wind ${c.W.ws != null ? c.W.ws.toFixed(1) : "–"} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)} deg; max temp ${c.T.tmax != null ? c.T.tmax.toFixed(1) : "–"} C; soil ${c.S.label || "–"}; models ${c.models.join(", ")}.`);
     }
     rows.push(row);
   }
@@ -201,7 +201,7 @@ function stoplightSlide(sec, dom) {
     x += 0.3 + w + 0.1;
   }
   y += 0.38;
-  s.addText("Numbers in cells: P share of the box with rain (%), C low cloud cover (%), W boundary-layer wind (m/s), T afternoon maximum (°C), S soil state. A question mark means the models disagree. T and S are categories only until the team defines favorable.",
+  s.addText("Numbers in cells: P share of the box with precipitation of any type (%), C low cloud cover (%), W boundary-layer wind (m/s), T afternoon maximum (°C), S soil state. A question mark means the models disagree. T and S are categories only until the team defines favorable.",
     { x: MX, y, w: W - 2 * MX, h: 0.5, fontSize: 11, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Table reading guide" });
   y += 0.5;
   // one line per day
@@ -218,7 +218,7 @@ function numbersSlide(sec, dom, d) {
   const s = newSlide("CONTENT", sec);
   s.addText(`${dom.name} Day ${d.day} in numbers, ${d.label}`, { placeholder: "title" });
   s.addText("Flight window averages over each target box", { placeholder: "source" });
-  const cols = ["Target", "Rain, % of box", "REFS rain chance, %", "Low cloud, %", "Ceiling under 3,000 ft, %", "Wind, m/s", "From", "Turning, deg", "Gust, m/s", "PBL height, m", "Max temp, °C", "Soil temp, °C", "Soil water", "Models"];
+  const cols = ["Target", "Precip, % of box", "REFS precip chance, %", "Low cloud, %", "Ceiling under 3,000 ft, %", "Wind, m/s", "From", "Turning, deg", "Gust, m/s", "PBL height, m", "Max temp, °C", "Soil temp, °C", "Soil water", "Models"];
   const hd = { bold: true, fontSize: 10, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "center", valign: "middle" };
   const rows = [cols.map((c, i) => ({ text: c, options: { ...hd, align: i === 0 ? "left" : "center" } }))];
   const f1 = (v) => (v === null || v === undefined ? "–" : v.toFixed(1));
@@ -250,7 +250,7 @@ const sides = {
   clouds: (dom, day) => (s) => {
     const cs = cellsFor(dom, day);
     let y = sideTable(s, 1.25, "Low cloud, %", cs.map(({ t, c }) => ({ key: t.key, cell: c.C.cu ? { text: `${r0(c.C.lcc)} Cu`, options: { fill: { color: HEX.accent5 }, color: "FFFFFF", bold: true, align: "center", valign: "middle" } } : statusCell(c.C.cat, r0(c.C.lcc), false, c.C.split) })));
-    sideTable(s, y, "Rain, % of box", cs.map(({ t, c }) => ({ key: t.key, cell: statusCell(c.P.cat, r0(c.P.share), false, c.P.split) })));
+    sideTable(s, y, "Precip, % of box", cs.map(({ t, c }) => ({ key: t.key, cell: statusCell(c.P.cat, r0(c.P.share), false, c.P.split) })));
   },
   ceiling: (dom, day) => (s) => {
     const cs = cellsFor(dom, day);
@@ -279,11 +279,11 @@ const sides = {
       ]);
     }
     s.addTable(body, { x, y: 1.25, w, colW: [0.55, cw, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), border: border(1.5), objectName: `Draft row for ${t.key}` });
-    s.addText("P rain share (%), C low cloud (%), W wind (m/s). Lighter cells come from global models.", { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.12, w, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Draft row key" });
+    s.addText("P precipitation share (%), C low cloud (%), W wind (m/s). Lighter cells come from global models.", { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.12, w, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Draft row key" });
   },
   refs: (dom, day) => (s) => {
     const cs = cellsFor(dom, day);
-    let y = sideTable(s, 1.25, "Rain chance, %", cs.map(({ t, c }) => ({ key: t.key, cell: statusCell(c.P.cat, r0(c.P.refs), false, false) })));
+    let y = sideTable(s, 1.25, "Precip chance, %", cs.map(({ t, c }) => ({ key: t.key, cell: statusCell(c.P.cat, r0(c.P.refs), false, false) })));
     sideTable(s, y, "Ceiling chance, %", cs.map(({ t, c }) => ({ key: t.key, cell: statusCell(c.C.cat, r0(c.C.refs), false, false) })));
   },
 };
@@ -321,7 +321,7 @@ const sides = {
   if (fly) await figureSlide("Bottom line", fly, { title: "Where and when the draft criteria are met", caption: "" , side: (sl) => {
     sl.addText([
       { text: "Draft criteria", options: { bold: true, breakLine: true } },
-      { text: "No rain or radar echo", options: { bullet: true, breakLine: true } },
+      { text: "No precipitation or radar echo", options: { bullet: true, breakLine: true } },
       { text: "No ceiling below 5,000 ft", options: { bullet: true, breakLine: true } },
       { text: "Wind from 2 to 10 m/s in the boundary layer", options: { bullet: true, breakLine: true } },
       { text: " ", options: { breakLine: true } },
@@ -369,7 +369,7 @@ const sides = {
     if (f("ceiling")) await figureSlide(sec, f("ceiling"), { side: sides.ceiling(mw, day), title: `Day ${day}: cloud ceilings` });
     if (f("pbl")) await figureSlide(sec, f("pbl"), { side: sides.pbl(mw, day), title: `Day ${day}: boundary layer height and wind` });
     if (day === 1 && F(mw, "compare_d1")) await figureSlide(sec, F(mw, "compare_d1"), { title: "Day 1 at 1 pm: do the models agree?" });
-    if (f("refs")) await figureSlide(sec, f("refs"), { side: sides.refs(mw, day), title: `Day ${day}: ensemble chance of rain and low ceilings` });
+    if (f("refs")) await figureSlide(sec, f("refs"), { side: sides.refs(mw, day), title: `Day ${day}: precipitation and low-ceiling chances` });
   }
 
   // winds and soil
@@ -378,7 +378,7 @@ const sides = {
     let y = 1.25;
     for (const day of [1, 2]) y = sideTable(sl, y, `Day ${day} turning`, rows(day));
   } });
-  if (F(mw, "soil")) await figureSlide("Winds and soil", F(mw, "soil"), { title: "Soil state and the rain on the way", caption: "Soil fields are from RRFS at 5 cm. Observed soil moisture (SMAP, SCAN, USCRN) is planned as a cross-check." });
+  if (F(mw, "soil")) await figureSlide("Winds and soil", F(mw, "soil"), { title: "Soil state and precipitation on the way", caption: "Soil fields are from RRFS at 5 cm. Observed soil moisture (SMAP, SCAN, USCRN) is planned as a cross-check." });
 
   // targets
   const p1 = mw.targets.filter((t) => t.priority === 1);
@@ -405,18 +405,19 @@ const sides = {
   const th = brief.thresholds;
   const mrows = [
     [{ text: "Column", options: { bold: true, fill: { color: HEX.lt2 } } }, { text: "Measured over each target box in the flight window", options: { bold: true, fill: { color: HEX.lt2 } } }, { text: "Favorable", options: { bold: true, fill: { color: HEX.accent2 }, color: "FFFFFF" } }, { text: "Marginal", options: { bold: true, fill: { color: HEX.accent3 } } }, { text: "Unfavorable", options: { bold: true, fill: { color: HEX.accent4 }, color: "FFFFFF" } }],
-    ["P", `Share of the box with rain of ${th.wet_mm} mm or more, or radar echo of ${th.refl_dbz} dBZ or more`, `under ${th.p_green_max}%`, `${th.p_green_max} to ${th.p_red_min}%, or any SPC thunderstorm area`, `${th.p_red_min}% or more, or SPC slight risk and above`],
+    ["P", `Share of the box with precipitation of ${th.wet_mm} mm or more, or radar echo of ${th.refl_dbz} dBZ or more`, `under ${th.p_green_max}%`, `${th.p_green_max} to ${th.p_red_min}%, or any SPC thunderstorm area`, `${th.p_red_min}% or more, or SPC slight risk and above`],
     ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft.toLocaleString()} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft.toLocaleString()} ft over ${th.c_red_share}% or more`],
     ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s, turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
-    ["T, S", "Afternoon maximum temperature; soil temperature, moisture and recent rain", { text: "Categories only. No colour judgement until the team defines favorable.", options: { colspan: 3, color: HEX.accent6 } }],
+    ["T, S", "Afternoon maximum temperature; soil temperature, moisture and recent precipitation", { text: "Categories only. No colour judgement until the team defines favorable.", options: { colspan: 3, color: HEX.accent6 } }],
   ];
   s.addTable(mrows, { x: MX, y: 1.3, w: W - 2 * MX, colW: [1.05, 3.95, 2.45, 2.45, 2.433], fontSize: 12, color: HEX.dk1, valign: "middle", border: { type: "solid", pt: 1, color: "D9DEE5" }, objectName: "Draft thresholds" });
   s.addText([
     { text: "Sources by day", options: { bold: true, breakLine: true } },
     { text: "Day 1 uses HRRR and RRFS together, with REFS ensemble probabilities. Days 2 and 3 use RRFS, with REFS through 60 hours.", options: { bullet: true, breakLine: true } },
     { text: "Days 4 and 5 use the vote of GFS, ECMWF IFS, ECMWF AIFS and AIGFS at 0.25 degrees, drawn lighter.", options: { bullet: true, breakLine: true } },
+    { text: "Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent. The table does not yet tell them apart.", options: { bullet: true, breakLine: true } },
     { text: "Target boxes are placeholders until the Midwest flight plans arrive.", options: { bullet: true, breakLine: true } },
-    { text: "The fair-weather cumulus flag is a first guess: low cloud between 8 and 55 percent with bases near the boundary-layer top and no rain.", options: { bullet: true } },
+    { text: "The fair-weather cumulus flag is a first guess: low cloud between 8 and 55 percent with bases near the boundary-layer top and no precipitation.", options: { bullet: true } },
   ], { x: MX, y: 4.55, w: W - 2 * MX, h: 2.3, fontSize: 14, color: C.text1, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true, objectName: "Method notes" });
 
   // backup

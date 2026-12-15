@@ -173,7 +173,7 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
         add(f"pbl_d{day}", g, f"Boundary layer height and wind, {dl}", run.init_label(),
             products.pblwind(run, cycle, day, d_out / f"pbl_d{day}.png"), f"{hrs} {tzn}")
         if refs is not None and eas is not None and refs.has(window_times(cycle, dom, day)[3]):
-            add(f"refs_d{day}", g, f"Ensemble chance of rain and low ceilings, {dl}", refs.init_label(),
+            add(f"refs_d{day}", g, f"Ensemble chance of precipitation and low ceilings, {dl}", refs.init_label(),
                 products.refs_probs(refs, eas, cycle, day, d_out / f"refs_d{day}.png"),
                 "Peak chance at any hour of the flight window.")
         if day == 1:
@@ -188,7 +188,7 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
             products.steady(comp_run, cycle, d_out / "steady.png", days=avail),
             "Dark bands are where the wind turns during the window, usually a front or trough passing.")
     if rrfs is not None and rrfs.has(panel_times(cycle, dom, 3)[1]):
-        add("soil", "Soil", "Soil temperature, soil moisture and rain on the way", rrfs.init_label(),
+        add("soil", "Soil", "Soil temperature, soil moisture and precipitation on the way", rrfs.init_label(),
             products.soil(rrfs, cycle, d_out / "soil.png"))
 
     # ---- target time series

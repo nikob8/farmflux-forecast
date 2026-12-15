@@ -88,7 +88,7 @@ def series(run: Run, target: Target, times) -> pd.DataFrame:
 def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: bool = False) -> dict | None:
     dom = run.dom
     mask = box_mask(run, target.box)
-    if coarse:   # global models: 18Z and 00Z snapshots, rain from 12Z to 00Z
+    if coarse:   # global models: 18Z and 00Z snapshots, precipitation from 12Z to 00Z
         d = day_date(cycle, dom, day)
         t18 = datetime(d.year, d.month, d.day, 18, tzinfo=UTC)
         times = [t18, t18 + timedelta(hours=6)]
@@ -175,7 +175,7 @@ def s_label(n: dict) -> str | None:
         return "frozen"
     base = "dry" if n["soilw"] < TH.s_dry else ("wet" if n["soilw"] >= TH.s_wet else "moist")
     if n.get("rain_prior", 0.0) >= TH.recent_rain_mm:
-        return "rain-wetted"
+        return "recent precip"
     return base
 
 

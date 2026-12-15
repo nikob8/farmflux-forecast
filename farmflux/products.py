@@ -151,7 +151,7 @@ def flyable(run_for_day: dict, cycle, out: Path, days=(1, 2, 3)):
     L.bar(0.012, 0.30, S.HOURS_CMAP, S.HOURS_NORM,
           f"Hours from {h0}:00 to {h1}:00 local that meet all three draft criteria",
           ticks=[1, 2, 3, 4, 5, 6, 7])
-    L.key(0.40, 0.6, [("line", "#1f6fd1", "rain"), ("line", "#7a3fa0", "ceiling below 5,000 ft"),
+    L.key(0.40, 0.6, [("line", "#1f6fd1", "precipitation"), ("line", "#7a3fa0", "ceiling below 5,000 ft"),
                       ("dash", "#b5651d", "wind outside 2 to 10 m/s")],
           title="Outlines enclose where each limit applies for more than half the window")
     return M.save(L.fig, out)
@@ -216,12 +216,12 @@ def soil(run: Run, cycle, out: Path):
     acc = run.accum(run.cycle, tend)
     if acc is not None:
         M.fill(ax, run, acc, S.RAIN_CMAP, S.RAIN_NORM, mask_below=0.25)
-    M.tag(ax, "Rain before Day 3", f"model total to {fmt_local(dom, tend)}")
+    M.tag(ax, "Precipitation before Day 3", f"model total to {fmt_local(dom, tend)}")
     L.bar(0.012, 0.47, S.TEMP_CMAP, S.TEMP_NORM, "Soil temperature (°C); black line marks 0 °C",
           ticks=S.TEMP_LEVELS[::2], extend="both")
     L.bar(0.512, 0.23, S.SOILW_CMAP, S.SOILW_NORM, "Volumetric soil moisture (m³/m³)",
           ticks=S.SOILW_LEVELS[::2], extend="both")
-    L.bar(0.765, 0.225, S.RAIN_CMAP, S.RAIN_NORM, "Rain (mm)", ticks=S.RAIN_LEVELS,
+    L.bar(0.765, 0.225, S.RAIN_CMAP, S.RAIN_NORM, "Precipitation (mm)", ticks=S.RAIN_LEVELS,
           ticklabels=[str(x).rstrip("0").rstrip(".") if isinstance(x, float) else str(x) for x in S.RAIN_LEVELS],
           extend="max")
     return M.save(L.fig, out)
@@ -249,9 +249,9 @@ def compare(runs: list[Run], refs: Run | None, eas: Run | None, cycle, day: int,
         M.tag(ax, "REFS ensemble", "chance of ceiling below 3,000 ft")
         L.bar(0.012, 0.19, S.CLOUD_CMAP, S.CLOUD_NORM, "Low cloud cover (%)", ticks=[10, 30, 50, 70, 90])
         L.key(0.225, 0.2, [("hatch", None, "Mid or high cloud only")])
-        L.bar(0.42, 0.30, S.REFL_CMAP, S.REFL_NORM, "Simulated reflectivity (dBZ)", ticks=S.REFL_LEVELS, extend="max")
-        L.bar(0.76, 0.14, S.PROB_CMAP, S.PROB_NORM, "REFS chance (%)", ticks=[10, 30, 50, 70, 90])
-        L.key(0.915, 0.085, [("line", "#1f8f3a", "rain 30%")])
+        L.bar(0.39, 0.26, S.REFL_CMAP, S.REFL_NORM, "Simulated reflectivity (dBZ)", ticks=S.REFL_LEVELS, extend="max")
+        L.bar(0.69, 0.14, S.PROB_CMAP, S.PROB_NORM, "REFS chance of ceiling below 3,000 ft (%)", ticks=[10, 30, 50, 70, 90])
+        L.key(0.85, 0.15, [("line", "#1f8f3a", "REFS 30% chance of precip")])
     else:
         _cloud_keys(L)
     return M.save(L.fig, out), t
@@ -269,7 +269,7 @@ def refs_probs(refs: Run, eas: Run, cycle, day: int, out: Path):
         a = [run.raw(name, t) for t in times if run.raw(name, t) is not None]
         return np.nanmax(np.array(a), axis=0) if a else None
 
-    specs = [(eas, "p_rain1h", "Measurable rain", "peak hourly chance of 0.01 in or more"),
+    specs = [(eas, "p_rain1h", "Measurable precipitation", "peak hourly chance of 0.01 in or more"),
              (refs, "p_ceil3k", "Ceiling below 3,000 ft", "peak chance at any hour"),
              (refs, "p_ceil6k", "Ceiling below 6,000 ft", "peak chance at any hour")]
     for ax, (run, name, head, sub) in zip(L.axes, specs):
@@ -318,7 +318,7 @@ def extended(runs: list[Run], cycle, out: Path, days=(4, 5, 6), brief_dom: Domai
             ax.text(0.015, 0.03, (f"init {run.cycle:%HZ %-d %b}" if ok else "no data"), transform=ax.transAxes,
                     fontsize=6.5, color=S.INK2, zorder=20, path_effects=_HALO)
     x0 = L.row_label_w / L.width
-    L.bar(x0 + 0.005, 0.26, S.RAIN_CMAP, S.RAIN_NORM, "Rain in the 6 h ending midday Central (mm)",
+    L.bar(x0 + 0.005, 0.26, S.RAIN_CMAP, S.RAIN_NORM, "Precipitation in the 6 h ending midday Central (mm)",
           ticks=S.RAIN_LEVELS, ticklabels=["0.25", "1", "2.5", "5", "10", "15", "25", "40"], extend="max")
     L.bar(x0 + 0.30, 0.16, S.CLOUD_CMAP, S.CLOUD_NORM, "Low cloud cover (%)", ticks=[30, 50, 70, 90])
     L.key(x0 + 0.50, 0.45, [("line", S.INK, "sea-level pressure, every 4 hPa"),
@@ -387,14 +387,14 @@ def meteogram(target: Target, dom: Domain, cycle, series: dict, out: Path, days=
     ax.xaxis_date()
     for yy in (1, 2):
         ax.axhline(yy, color="white", lw=1.2, zorder=2)
-    # 2 rain
+    # 2 precipitation (all types)
     ax = axs[1]
     ax.bar(x, main["rain_share"], width=1 / 24 * 0.8, color=cm, zorder=2, align="center")
     if xa is not None:
         ax.step(xa, alt["rain_share"], where="mid", color=ca, lw=1.4, zorder=3)
     ax.set_ylim(0, max(25, float(np.nanmax(main["rain_share"])) * 1.15))
-    ax.set_ylabel("Rain,\n% of box", fontsize=8.5)
-    note(ax, "share of the box with rain or radar echo each hour")
+    ax.set_ylabel("Precip,\n% of box", fontsize=8.5)
+    note(ax, "share of the box with precipitation or radar echo each hour")
     # 3 wind speed
     ax = axs[2]
     ax.axhspan(TH.w_min_green, TH.w_max_green, color="#e9f5ea", zorder=0, lw=0)
