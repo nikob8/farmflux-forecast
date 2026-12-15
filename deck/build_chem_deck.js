@@ -1,0 +1,212 @@
+// The short chemistry deck: nitrogen species, emissions, smoke and dust, and air paths.
+//
+//   node deck/build_chem_deck.js out/2026121412 [deck.pptx]
+//
+// It reads the "chem" and "traj" blocks that farmflux.chem and farmflux.traj add to brief.json.
+// Tables are native PowerPoint tables, so a number or a tint can be changed by hand.
+const fs = require("fs");
+const path = require("path");
+const sharp = require("sharp");
+const { makeDeck, HEX, W, MX, border } = require("./common.js");
+
+const outDir = process.argv[2];
+if (!outDir) throw new Error("usage: node build_chem_deck.js <output folder> [deck.pptx]");
+const brief = JSON.parse(fs.readFileSync(path.join(outDir, "brief.json"), "utf8"));
+const deckPath = process.argv[3] || path.join(outDir, "farmflux_chemistry_outlook.pptx");
+if (!brief.chem) throw new Error("brief.json has no chemistry block: run python -m farmflux.chem first");
+
+const cf = brief.chem.geoscf;
+const footer = `FarmFlux chemistry outlook  ·  ${cf ? `GEOS-CF ${cf.run}, ` : ""}weather models ${brief.cycle_label.split(" ")[0]}  ·  automated draft, forecaster review required`;
+const { pres, C, newSlide, divider, sideTable, figureSlide, write } = makeDeck({ outDir, title: "FarmFlux chemistry outlook", footer });
+
+// ------------------------------------------------------------------ helpers
+const f1 = (v) => (v === null || v === undefined ? "–" : v.toFixed(1));
+const r0 = (v) => (v === null || v === undefined ? "–" : String(Math.round(v)));
+// one hue per species, light to dark, the same steps as the dashboard table
+const TINT = {
+  nh3: [[1, "EEF5DC"], [2, "CFE6A8"], [3, "9CCB74"], [5, "5FA650"], [Infinity, "237039"]],
+  nox: [[0.5, "FBEEE0"], [1, "F6D5AE"], [2, "EEB074"], [4, "E0823C"], [Infinity, "A8451D"]],
+  col: [[2, "EEF5DC"], [4, "CFE6A8"], [6, "9CCB74"], [8, "5FA650"], [Infinity, "237039"]],
+  enh3: [[5, "EEF5DC"], [10, "CFE6A8"], [20, "9CCB74"], [40, "5FA650"], [Infinity, "237039"]],
+  eno: [[1, "FBEEE0"], [2, "F6D5AE"], [4, "EEB074"], [8, "E0823C"], [Infinity, "A8451D"]],
+  smoke: [[2, "EFECE8"], [5, "DDD3C8"], [10, "C3B19E"], [35, "9C7F66"], [Infinity, "6A4A36"]],
+  pm: [[5, "F1ECF7"], [9, "DDD0EE"], [12, "C2ABE0"], [35, "9272C6"], [Infinity, "5C3C97"]],
+};
+function tintCell(kind, v, text, extra = {}) {
+  if (v === null || v === undefined) return { text: "–", options: { fill: { color: HEX.lt2 }, color: HEX.accent6, align: "center", valign: "middle", margin: 0, ...extra } };
+  const i = TINT[kind].findIndex(([lim]) => v < lim);
+  return { text: text === undefined ? f1(v) : text, options: { fill: { color: TINT[kind][i][1] }, color: i === 4 ? "FFFFFF" : HEX.dk1, bold: i >= 3, align: "center", valign: "middle", margin: 0, ...extra } };
+}
+const plainCell = (t, extra = {}) => ({ text: t, options: { fontSize: 12, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "center", valign: "middle", margin: 0, ...extra } });
+const headCell = (t, al = "center") => ({ text: t, options: { bold: true, fontSize: 11, color: HEX.accent6, fill: { color: "FFFFFF" }, align: al, valign: "bottom", margin: 0 } });
+const keyCell = (t) => ({ text: t.key, options: { bold: true, fontSize: 12, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.08] } });
+const list = (a) => a.join(", ").replace(/, ([^,]*)$/, " and $1");
+
+const F = (dom, id) => dom.figures.find((f) => f.id === id);
+const chemDay = (dom, day) => ((brief.chem.domains[dom.key] || {}).days || {})[String(day)] || {};
+const trajDay = (dom, day) => (((brief.traj || {}).domains || {})[dom.key] || { days: {} }).days[String(day)];
+const nitro = (dom, day) => chemDay(dom, day).nitrogen || {};
+
+// the chemistry counterpart of the stoplight table: tinted numbers, darker is more
+function outlookSlide(sec, dom, title) {
+  const days = dom.days.filter((d) => chemDay(dom, d.day).nitrogen);
+  const s = newSlide("CONTENT", sec);
+  let best = null;
+  for (const d of days) for (const t of dom.targets) { const v = (nitro(dom, d.day)[t.key] || {}).nh3; if (v != null && (!best || v > best.v)) best = { v, t, d }; }
+  s.addText(title || (best ? `Ammonia outlook: highest over ${best.t.key} on Day ${best.d.day}` : "Nitrogen outlook by target"), { placeholder: "title" });
+  s.addText(`NASA GEOS-CF${cf ? `, ${cf.run} run` : ""}`, { placeholder: "source" });
+  const top = [{ text: "", options: { fill: { color: "FFFFFF" } } }], sub = [{ text: "", options: { fill: { color: "FFFFFF" } } }];
+  for (const d of days) {
+    top.push({ text: `Day ${d.day} · ${d.label}`, options: { colspan: 3, bold: true, fontSize: 13, color: HEX.dk1, fill: { color: "FFFFFF" }, align: "center", valign: "bottom", margin: 0 } });
+    for (const h of ["NH3", "NOx", "NH3 col."]) sub.push(headCell(h));
+  }
+  const body = [top, sub];
+  for (const t of dom.targets) {
+    const row = [{ text: [{ text: t.key, options: { bold: true, fontSize: 14 } }, { text: "  " + t.name, options: { fontSize: 11, color: HEX.accent6 } }], options: { fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.1] } }];
+    for (const d of days) { const r = nitro(dom, d.day)[t.key] || {}; row.push(tintCell("nh3", r.nh3), tintCell("nox", r.nox), tintCell("col", r.nh3_col)); }
+    body.push(row);
+  }
+  const nameW = 2.1, cw = (W - 2 * MX - nameW) / (days.length * 3), rh = Math.min(0.5, 3.6 / dom.targets.length);
+  s.addTable(body, { x: MX, y: 1.3, w: W - 2 * MX, colW: [nameW].concat(Array(days.length * 3).fill(cw)), rowH: [0.42, 0.3].concat(dom.targets.map(() => rh)), fontSize: 13, color: HEX.dk1, border: border(2), objectName: "Nitrogen outlook" });
+  const y = 1.3 + 0.72 + dom.targets.length * rh + 0.25;
+  s.addText([
+    { text: "How to read it", options: { bold: true, breakLine: true } },
+    { text: "Box means for 1 to 2 pm local time. NH3 and NOx (NO + NO2) are near the surface, in ppb. NH3 col. is the tropospheric column in 10¹⁵ molecules per cm².", options: { breakLine: true } },
+    { text: "Darker means more, which is what the flights are looking for. There are no good-day thresholds yet: the steps are 1, 2, 3 and 5 ppb for NH3 and 0.5, 1, 2 and 4 ppb for NOx." },
+  ], { x: MX, y, w: W - 2 * MX, h: 6.9 - y, fontSize: 14, color: C.text1, valign: "top", margin: 0, paraSpaceAfter: 4, isTextBox: true, objectName: "How to read" });
+  s.addNotes("Numbers are from one GEOS-CF forecast. A second model (ECMWF CAMS) is connected and will be added beside it.");
+  return s;
+}
+
+// side tables for the wide four-panel figures
+const sides = {
+  nitrogen: (dom, day) => (s) => {
+    const n = nitro(dom, day);
+    let y = sideTable(s, 1.25, "NH3, ppb", dom.targets.map((t) => ({ key: t.key, cell: tintCell("nh3", (n[t.key] || {}).nh3) })));
+    y = sideTable(s, y, "NO + NO2, ppb", dom.targets.map((t) => ({ key: t.key, cell: tintCell("nox", (n[t.key] || {}).nox) })));
+    if (y + 0.7 <= 6.9) s.addText("Box mean near the surface, 1 to 2 pm.", { x: 11.2, y, w: W - MX - 11.2, h: 0.7, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Nitrogen key" });
+  },
+  particles: (dom, day) => (s) => {
+    const a = chemDay(dom, day).aerosol || {}, n = nitro(dom, day);
+    let y = sideTable(s, 1.25, "Smoke, µg/m³", dom.targets.map((t) => ({ key: t.key, cell: tintCell("smoke", (a[t.key] || {}).smoke_max) })));
+    y = sideTable(s, y, "PM2.5, µg/m³", dom.targets.map((t) => ({ key: t.key, cell: tintCell("pm", (n[t.key] || {}).pm25) })));
+    if (y + 0.9 <= 6.9) s.addText("Smoke is the highest value in the box (RRFS). PM2.5 is the box mean (GEOS-CF).", { x: 11.2, y, w: W - MX - 11.2, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Particle key" });
+  },
+  // wider tables for the two-panel figures, placed in the space to their right
+  emission: (dom, day) => (s, pos) => {
+    const n = nitro(dom, day), x = pos.x + pos.w + 0.4, w = W - MX - x, cw = (w - 0.62) / 3;
+    const body = [[headCell("Box", "left"), headCell("NH3 from farms"), headCell("NO from soils"), headCell("Soil state, draft")]];
+    for (const t of dom.targets) {
+      const r = n[t.key] || {}, c = (dom.table[t.key] || {})[String(day)];
+      body.push([keyCell(t), tintCell("enh3", r.e_nh3, r0(r.e_nh3)), tintCell("eno", r.e_no, f1(r.e_no)), plainCell(c && c.S.label ? c.S.label : "–")]);
+    }
+    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Emissions by target" });
+    s.addText("Box means in ng per m² per s. These are the emissions GEOS-CF applies: an inventory with a seasonal cycle for ammonia and a soil model for NO. They are not measurements. The soil state is the S column of the weather table, from RRFS.",
+      { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.0, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Emission notes" });
+  },
+  traj: (dom, day) => (s, pos) => {
+    const td = trajDay(dom, day);
+    if (!td) return;
+    const x = pos.x + pos.w + 0.4, w = W - MX - x, cw = (w - 0.62) / 2, first = td.series[0];
+    const txt = (v, back) => (!v ? "–" : v.dir === "calm" ? "nearly calm" : `${back ? "from" : "toward"} ${v.dir}, ${v.km} km`);
+    const body = [[headCell("Box", "left"), headCell(`Arrives, ${brief.traj.back_hours} h back`), headCell(`Leaves, ${brief.traj.fwd_hours} h on`)]];
+    for (const t of dom.targets) body.push([keyCell(t), plainCell(txt(td.targets[t.key].back[first.id], true)), plainCell(txt(td.targets[t.key].fwd[first.id], false))]);
+    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Air paths by target" });
+    s.addText(`Numbers follow the ${first.label}. Arriving air is traced back from ${td.arrive}; leaving air forward from ${td.release}. Distances are straight lines from the box centre. These paths follow one wind level with no vertical motion or spreading. They are not a HYSPLIT run.`,
+      { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.2, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
+  },
+};
+
+// titles that say what the numbers show; the first wording that fits on one line wins
+const fitTitle = (...options) => options.find((t) => t.length <= 46) || options[options.length - 1];
+function nitrogenTitle(dom, day, lead) {
+  const n = nitro(dom, day), ranked = dom.targets.filter((t) => (n[t.key] || {}).nh3 != null).sort((a, b) => n[b.key].nh3 - n[a.key].nh3);
+  if (!ranked.length) return `${lead}: nitrogen species`;
+  const top = ranked.filter((t) => n[t.key].nh3 >= n[ranked[0].key].nh3 - 0.15).slice(0, 2);
+  const where = list(top.map((t) => t.key)), v = f1(n[ranked[0].key].nh3);
+  return fitTitle(`${lead}: ammonia is highest over ${where} (${v} ppb)`, `${lead}: ammonia peaks over ${where} (${v} ppb)`, `${lead}: ammonia peaks over ${where}`);
+}
+function particleTitle(dom, day, lead) {
+  const a = chemDay(dom, day).aerosol || {};
+  const smoke = dom.targets.filter((t) => ((a[t.key] || {}).smoke_max || 0) >= 10).map((t) => t.key);
+  const dust = dom.targets.filter((t) => ((a[t.key] || {}).dust_max || 0) >= 20).map((t) => t.key);
+  const fire = dom.targets.filter((t) => ((a[t.key] || {}).fires || 0) > 0).map((t) => t.key);
+  const parts = [];
+  if (smoke.length) parts.push(`smoke over ${list(smoke)}`);
+  if (dust.length) parts.push(`dust over ${list(dust)}`);
+  if (fire.length) parts.push(`a model fire in ${list(fire)}`);
+  if (!parts.length) return fitTitle(`${lead}: no smoke or dust of note over the targets`, `${lead}: no smoke or dust of note`);
+  return fitTitle(`${lead}: ${parts.join(", ")}`, `${lead.replace(/ Day \d$/, "")}: ${parts.join(", ")}`, `${lead}: smoke, dust or fire near ${list([...new Set([...smoke, ...dust, ...fire])])}`);
+}
+
+// --------------------------------------------------------------------- build
+(async () => {
+  const mw = brief.domains.midwest, ca = brief.domains.california;
+  const briefDay = new Date(mw.days[0].date + "T12:00:00Z"); briefDay.setUTCDate(briefDay.getUTCDate() - 1);
+  const briefLabel = briefDay.toLocaleDateString("en-US", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+  // cover: the Day 1 surface ammonia panel, cut out of the four-panel figure
+  let s = newSlide("COVER", "Bottom line");
+  s.addText("FarmFlux chemistry outlook", { placeholder: "title" });
+  s.addText([{ text: briefLabel, options: { breakLine: true } }, { text: "Nitrogen species, smoke and dust, and where the air goes" }], { placeholder: "body" });
+  s.addText([{ text: "Automated draft. Forecaster review required.", options: { bold: true, breakLine: true } },
+    { text: `NASA GEOS-CF${cf ? ` ${cf.run}` : ""}   ·   RRFS and HRRR-Smoke ${brief.cycle_label.split(" ")[0]}   ·   air paths from model winds` }],
+    { x: 0.7, y: 5.3, w: 6.9, h: 1.5, fontSize: 12, color: C.background2, valign: "bottom", margin: 0, isTextBox: true, objectName: "Runs used" });
+  const n1 = F(mw, "nitrogen_d1");
+  if (n1) {
+    const file = path.join(outDir, n1.file), meta = await sharp(file).metadata();
+    const pw = Math.round(meta.width * ((12.6 - 0.36) / 4) / 12.6), hh = Math.round(meta.height - meta.width * 1.06 / 12.6);
+    const buf = await sharp(file).extract({ left: 0, top: 0, width: pw, height: hh }).png({ palette: true }).toBuffer();
+    const h = 5.9, w = h * pw / hh;
+    s.addImage({ data: "image/png;base64," + buf.toString("base64"), x: W - 0.7 - w, y: 0.6, w, h, altText: "Day 1 ammonia near the surface", objectName: "Cover map" });
+    s.addText(`Day 1 ammonia near the surface, ${chemDay(mw, 1).nitrogen_time || ""}`, { x: W - 0.7 - w, y: 6.58, w, h: 0.35, fontSize: 12, color: C.background2, align: "left", margin: 0, isTextBox: true, objectName: "Cover map caption" });
+  }
+  outlookSlide("Bottom line", mw);
+
+  // Day 1 in full
+  const fig = (dom, id, day) => F(dom, `${id}_d${day}`);
+  if (fig(mw, "nitrogen", 1)) await figureSlide("Day 1", fig(mw, "nitrogen", 1), { title: nitrogenTitle(mw, 1, "Day 1"), side: sides.nitrogen(mw, 1), caption: "" });
+  if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: the emissions behind the forecast", side: sides.emission(mw, 1), caption: "", figW: 6.9 });
+  if (fig(mw, "traj", 1)) await figureSlide("Day 1", fig(mw, "traj", 1), { title: "Day 1: where the air comes from and goes", side: sides.traj(mw, 1), caption: "", figW: 7.2 });
+  if (fig(mw, "particles", 1)) await figureSlide("Day 1", fig(mw, "particles", 1), { title: particleTitle(mw, 1, "Day 1"), side: sides.particles(mw, 1), caption: "" });
+
+  // Days 2 to 4: the nitrogen maps, and the air paths for Day 2
+  for (const day of [2, 3, 4]) {
+    if (fig(mw, "nitrogen", day)) await figureSlide("Days 2 to 4", fig(mw, "nitrogen", day), { title: nitrogenTitle(mw, day, `Day ${day}`), side: sides.nitrogen(mw, day), caption: "" });
+    if (day === 2 && fig(mw, "traj", day)) await figureSlide("Days 2 to 4", fig(mw, "traj", day), { title: "Day 2: where the air comes from and goes", side: sides.traj(mw, day), caption: "", figW: 7.2 });
+  }
+
+  // California
+  if (ca && chemDay(ca, 1).nitrogen) {
+    outlookSlide("California", ca, null);
+    if (fig(ca, "nitrogen", 1)) await figureSlide("California", fig(ca, "nitrogen", 1), { title: nitrogenTitle(ca, 1, "California Day 1"), side: sides.nitrogen(ca, 1), caption: "" });
+    if (fig(ca, "traj", 1)) await figureSlide("California", fig(ca, "traj", 1), { title: "California Day 1: where the air travels", side: sides.traj(ca, 1), caption: "", figW: 7.2 });
+    if (fig(ca, "particles", 1)) await figureSlide("California", fig(ca, "particles", 1), { title: particleTitle(ca, 1, "California Day 1"), side: sides.particles(ca, 1), caption: "" });
+  }
+
+  // method
+  s = newSlide("CONTENT", "Method");
+  s.addText("Where the chemistry outlook comes from", { placeholder: "title" });
+  s.addText("Sources and known limits", { placeholder: "source" });
+  const colw = (W - 2 * MX - 0.5) / 2;
+  const card = (x, head, items) => {
+    s.addShape(pres.ShapeType.roundRect, { x, y: 1.3, w: colw, h: 4.3, fill: { color: HEX.lt2 }, line: { color: HEX.lt2, width: 0 }, rectRadius: 0.08, objectName: `Card ${head}` });
+    s.addText([{ text: head, options: { bold: true, fontSize: 18, breakLine: true } }].concat(items.map((t, i) => ({ text: t, options: { bullet: true, breakLine: i < items.length - 1 } }))),
+      { x: x + 0.3, y: 1.5, w: colw - 0.6, h: 3.9, fontSize: 14, color: C.text1, valign: "top", margin: 0, paraSpaceAfter: 6, isTextBox: true, objectName: `Notes ${head}` });
+  };
+  card(MX, "Sources", [
+    `Nitrogen species and emissions: NASA GEOS-CF version 2 at 0.25 degree, one 5-day forecast a day${cf ? ` (this deck uses the ${cf.run} run)` : ""}.`,
+    "Smoke, dust and fires: NOAA RRFS and HRRR-Smoke at 3 km, the same runs as the weather briefing.",
+    "Fine particles from all sources: GEOS-CF, because the NOAA 3 km models carry smoke and dust only.",
+    "Air paths: computed by this project's own code from RRFS, HRRR and GFS winds.",
+  ]);
+  card(MX + colw + 0.5, "Limits and next steps", [
+    "One chemistry model so far. ECMWF CAMS is connected and will be added as a second opinion.",
+    "Model ammonia follows an emission inventory with a seasonal cycle. It will not know about a field fertilized yesterday.",
+    "Air paths follow one wind level, with no vertical motion or spreading. They are a first look, not a HYSPLIT or STILT run.",
+    "There are no good-day thresholds for chemistry yet. The tints only rank the targets.",
+    "Target boxes are placeholders until the flight plans arrive.",
+  ]);
+
+  await write(deckPath);
+})().catch((e) => { console.error(e); process.exit(1); });

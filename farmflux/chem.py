@@ -318,7 +318,7 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4)) -> dict:
     block = {"domains": {d.key: {"days": {}} for d in BRIEF_DOMAINS}, "geoscf": None}
     for dom in BRIEF_DOMAINS:
         info = brief["domains"][dom.key]
-        info["figures"] = [f for f in info["figures"] if f.get("group") != "Chemistry"]
+        info["figures"] = [f for f in info["figures"] if not f["id"].startswith(("nitrogen_", "emission_", "particles_"))]
 
     try:
         t0, nt = cf_axis(COLLS["chm"][0])

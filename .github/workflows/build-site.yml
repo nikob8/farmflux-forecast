@@ -35,9 +35,12 @@ jobs:
       - run: pip install -r requirements.txt
       - run: npm ci
         working-directory: deck
-      - run: ./run_briefing.sh "${{ github.event.inputs.cycle }}"
-      - name: Add the deck to the site
-        run: cp out/*/FarmFlux_weather_briefing_*.pptx site/ || true
+      - name: Build the briefing
+        env:
+          CYCLE: ${{ inputs.cycle }}
+        run: ./run_briefing.sh "$CYCLE"
+      - name: Add the decks to the site
+        run: cp out/*/FarmFlux_*.pptx site/ || true
       - name: Keep the deck and site as a downloadable result
         uses: actions/upload-artifact@v4
         with:

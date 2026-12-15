@@ -18,6 +18,7 @@ OUT="out/${CYCLE}"
 "$PY" -m farmflux.chem "$CYCLE" "$OUT" || echo "chemistry step failed, continuing"
 "$PY" -m farmflux.traj "$CYCLE" "$OUT" || echo "air path step failed, continuing"
 node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"   # 4. slides
+node deck/build_chem_deck.js "$OUT" "${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx" || echo "chemistry deck failed, continuing"
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/
-echo "Deck: ${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"
+echo "Decks: ${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx and ${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx"
 echo "Site: site/index.html (serve with: python -m http.server -d site 8000)"

@@ -1,10 +1,11 @@
 # FarmFlux forecast briefing: first version
 
-Builds three things from one model cycle, using only free public data:
+Builds four things from one model cycle, using only free public data:
 
 1. a **draft stoplight table** (P, C, W, T, S for each target and Day 1 to 5),
-2. a **PowerPoint briefing** built around that table,
-3. a **static website** (dashboard) showing the same table and figures.
+2. a **PowerPoint weather briefing** built around that table,
+3. a short **PowerPoint chemistry outlook** (nitrogen species, smoke and dust, air paths),
+4. a **static website** (dashboard) showing the same tables and figures.
 
 Everything is an automated draft for the forecaster to check. Target boxes and
 thresholds are placeholders and live in one file, `farmflux/config.py`.
@@ -28,7 +29,10 @@ Or step by step:
 | 2 | `python -m farmflux.build 2026121412 out/2026121412` | figures, CSV time series, `brief.json` |
 | 3a | `python -m farmflux.current out/2026121412` | station flight categories and satellite images, added to `brief.json` |
 | 3b | `python -m farmflux.icing 2026121412 out/2026121412` | icing by altitude, added to `brief.json` |
-| 4 | `node deck/build_deck.js out/2026121412 briefing.pptx` | the slide deck |
+| 3c | `python -m farmflux.chem 2026121412 out/2026121412` | nitrogen species, emissions, smoke, dust and particles, added to `brief.json` |
+| 3d | `python -m farmflux.traj 2026121412 out/2026121412` | forward and backward air paths from model winds, added to `brief.json` |
+| 4a | `node deck/build_deck.js out/2026121412 briefing.pptx` | the weather deck |
+| 4b | `node deck/build_chem_deck.js out/2026121412 chemistry.pptx` | the chemistry deck |
 | 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
 
 Steps 3a and 3b take `--at YYYYMMDDHHMM` (UTC) to rebuild a past moment. Without it they use the present time.
@@ -59,14 +63,22 @@ Current conditions and icing:
 | Product | Source | Notes |
 |---|---|---|
 | Station flight categories | METAR reports from the Iowa Environmental Mesonet archive (`mesonet.agron.iastate.edu`) | VFR, MVFR, IFR, LIFR worked out from ceiling and visibility; reports older than 80 minutes are dropped |
-| Satellite images | `noaa-goes19` (Midwest) and `noaa-goes18` (California) on AWS, product `ABI-L2-MCMIPC` | true colour by day, infrared at night; four scans one hour apart, 40 to 60 MB each |
+| Satellite images | `noaa-goes19` (Midwest) and `noaa-goes18` (California) on AWS, product `ABI-L2-MCMIPC` | true colour by day, infrared at night; eight scans 30 minutes apart (`FRAMES`, `FRAME_STEP_MIN` in `current.py`), 25 to 60 MB each; the dashboard plays them as a loop |
 | Flight-day icing | NOAA in-flight icing forecast on NOMADS (`com/dafs/prod`, `ifi.3km.conus`) | official; chance, severity and large-droplet potential every 500 ft; hourly runs to 18 h; NOAA keeps about two days |
 | Icing, Days 1 to 3 | RRFS pressure-level files on `noaa-rrfs-ops-pds` | supercooled liquid water worked out here from cloud water, rain water and temperature; **not** an official icing forecast |
 
-Chemistry: `python -m farmflux.cams check` and `fetch` read the CAMS global forecast from the
-Copernicus Atmosphere Data Store. They need a personal key in the environment variable
-`ADS_API_KEY` (on GitHub: the repository secret of the same name). The workflow
-"Check CAMS access" tests it.
+Chemistry and air paths:
+
+| Product | Source | Notes |
+|---|---|---|
+| Ammonia, NO + NO2, HNO3, their columns, emissions, PM2.5 | NASA GEOS-CF version 2, 0.25 degree, read as small subsets from `opendap.nccs.nasa.gov/dods/gmao/geos-cf/v2/fcst/<collection>.latest` | no key; one 5-day forecast a day, labelled 09Z, which reached the server between 16 and 20 UTC on the test day; hourly means, lowest model layer |
+| Smoke, dust, fire power | RRFS (`2dfld` files) and HRRR-Smoke (`wrfsfc` files) on AWS | 8 m above ground; these models carry smoke and dust only, so total PM2.5 comes from GEOS-CF |
+| Air paths | computed in `farmflux/traj.py` from the cached RRFS, HRRR and GFS winds | boundary-layer mean wind where the model has it, else 80 m; no vertical motion or dispersion; **not** HYSPLIT or STILT |
+| CAMS (ECMWF) | Copernicus Atmosphere Data Store | `python -m farmflux.cams check` and `fetch`; needs a personal key in `ADS_API_KEY` (on GitHub: the repository secret of the same name); download works, maps not drawn yet |
+
+HYSPLIT note: NOAA publishes HYSPLIT-format forecast weather files, but the HYSPLIT programs
+refuse forecast data without a registered copy. Registration is with NOAA ARL and is the
+forecaster's to do; the air paths here stand in until then.
 
 ## Code map
 
@@ -83,8 +95,12 @@ Copernicus Atmosphere Data Store. They need a personal key in the environment va
 | `farmflux/build.py` | runs it all and writes `brief.json` |
 | `farmflux/current.py` | station flight categories and GOES images ("Now") |
 | `farmflux/icing.py` | icing by altitude layer: official forecast for the flight day, RRFS estimate for Days 1 to 3 |
+| `farmflux/chem.py` | GEOS-CF nitrogen species and emissions; RRFS and HRRR smoke, dust, fires |
+| `farmflux/traj.py` | air paths to and from each target box (own integration, tested against a constant wind and a there-and-back run) |
 | `farmflux/cams.py` | CAMS access check and download (needs `ADS_API_KEY`) |
-| `deck/build_deck.js` | slides from `brief.json` |
+| `deck/common.js` | theme, slide layouts and figure helpers shared by both decks |
+| `deck/build_deck.js` | weather slides from `brief.json` |
+| `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
 | `.github/workflows/build-site.yml` | builds on GitHub when started by hand; publishes to Pages once the repository is public; daily schedule is switched off |
 | `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a small sample |
@@ -97,7 +113,9 @@ Copernicus Atmosphere Data Store. They need a personal key in the environment va
 - The 2 m/s wind minimum marks calm California valley days as unfavorable.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.
-- The Now page is a snapshot from build time. It does not refresh by itself.
+- The Now page is a snapshot from build time. It does not refresh by itself. At night the satellite frames are infrared, where low cloud and fog show poorly.
 - Icing on Days 1 to 3 is an estimate from RRFS, without severity. Layers are above sea level.
 - No automated tests yet. Figures use the Inter font when installed, otherwise DejaVu Sans.
-- Chemistry products are not included yet.
+- Chemistry is one model (GEOS-CF) so far, with no good-day thresholds: the tints only rank the targets. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
+- Air paths start at the centre of each box and follow a single wind level. They are a first look at transport, not a footprint.
+- The GitHub workflow has not been run since the chemistry, air path and current-condition steps were added.

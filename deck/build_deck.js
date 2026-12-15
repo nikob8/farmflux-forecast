@@ -6,94 +6,25 @@
 // forecaster can recolour a cell or change a number by hand after the script runs.
 const fs = require("fs");
 const path = require("path");
-const pptxgen = require("pptxgenjs");
 const sharp = require("sharp");
-const { applyTheme } = require("./theme.js");
+const { makeDeck, HEX, W, MX, border, fit } = require("./common.js");
 
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node build_deck.js <output folder> [deck.pptx]");
 const brief = JSON.parse(fs.readFileSync(path.join(outDir, "brief.json"), "utf8"));
 const deckPath = process.argv[3] || path.join(outDir, "farmflux_weather_briefing.pptx");
 
-const THEME = {
-  name: "FarmFlux briefing",
-  headFontFace: "Arial",
-  bodyFontFace: "Arial",
-  colors: {
-    dk1: "1C2430", lt1: "FFFFFF", dk2: "17263A", lt2: "EEF2F6",
-    accent1: "8A5A2B",   // soil brown: the one accent
-    accent2: "2E9E44",   // favorable
-    accent3: "F2B90F",   // marginal
-    accent4: "D8433B",   // unfavorable
-    accent5: "3C8DD9",   // fair-weather cumulus marker
-    accent6: "5B6675",   // muted ink
-    hlink: "0B5CAD", folHlink: "5B6675",
-  },
-};
-const HEX = THEME.colors;
 const SOFT = ["BFE3C6", "FAE7A8", "F3C3BF"];      // lighter status fills for the low-confidence days
 const S_SHORT = { frozen: "frozen", thawing: "thaw", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
 
-const pres = new pptxgen();
-pres.layout = "LAYOUT_WIDE";                      // 13.33 x 7.5 in
-pres.theme = { headFontFace: THEME.headFontFace, bodyFontFace: THEME.bodyFontFace };
-pres.title = "FarmFlux weather briefing";
-pres.author = "FarmFlux forecast pipeline";
-const C = pres.SchemeColor;
-const W = 13.333, H = 7.5, MX = 0.5;
 const cycleDate = new Date(brief.cycle);
 const footer = `FarmFlux weather briefing  ·  ${brief.cycle_label} runs  ·  automated draft, forecaster review required`;
-
-// ------------------------------------------------------------------ layouts
-pres.defineSlideMaster({
-  title: "COVER",
-  background: { color: C.text2 },
-  objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 0.7, y: 1.55, w: 6.9, h: 1.7, fontSize: 44, bold: true, color: C.background1, align: "left", valign: "bottom", margin: 0 }, text: "" } },
-    { placeholder: { options: { name: "body", type: "body", x: 0.7, y: 3.45, w: 6.9, h: 1.2, fontSize: 18, color: C.background2, align: "left", valign: "top", margin: 0 }, text: "" } },
-  ],
-});
-pres.defineSlideMaster({
-  title: "SECTION",
-  background: { color: C.text2 },
-  objects: [
-    { placeholder: { options: { name: "title", type: "title", x: 0.7, y: 2.6, w: 11.9, h: 1.2, fontSize: 40, bold: true, color: C.background1, align: "left", valign: "bottom", margin: 0 }, text: "" } },
-    { placeholder: { options: { name: "body", type: "body", x: 0.7, y: 3.95, w: 11.9, h: 1.0, fontSize: 18, color: C.background2, align: "left", valign: "top", margin: 0 }, text: "" } },
-  ],
-});
-pres.defineSlideMaster({
-  title: "CONTENT",
-  background: { color: C.background1 },
-  margin: [1.2, 0.5, 0.6, 0.5],
-  objects: [
-    { placeholder: { options: { name: "title", type: "title", x: MX, y: 0.32, w: 9.0, h: 0.72, fontSize: 28, bold: true, color: C.text1, align: "left", valign: "middle", margin: 0 }, text: "" } },
-    { placeholder: { options: { name: "source", type: "body", x: 9.6, y: 0.42, w: W - MX - 9.6, h: 0.5, fontSize: 11, color: C.accent6, align: "right", valign: "middle", margin: 0 }, text: "" } },
-    { text: { text: footer, options: { x: MX, y: 7.08, w: 10.5, h: 0.3, fontSize: 10, color: C.accent6, align: "left", valign: "middle", margin: 0 } } },
-  ],
-  slideNumber: { x: W - MX - 0.6, y: 7.08, w: 0.6, h: 0.3, fontSize: 10, color: C.accent6, align: "right" },
-});
+const { pres, C, newSlide, divider, sideTable, figureSlide, image, write } = makeDeck({ outDir, title: "FarmFlux weather briefing", footer });
 
 // ------------------------------------------------------------------ helpers
-const imgCache = {};
-async function image(rel) {
-  if (!imgCache[rel]) {
-    const file = path.join(outDir, rel);
-    const meta = await sharp(file).metadata();
-    const buf = await sharp(file).png({ palette: true, colours: 256, effort: 7 }).toBuffer();
-    imgCache[rel] = { data: "image/png;base64," + buf.toString("base64"), w: meta.width, h: meta.height };
-  }
-  return imgCache[rel];
-}
-function fit(img, box) {
-  const a = img.w / img.h;
-  let w = box.w, h = w / a;
-  if (h > box.h) { h = box.h; w = h * a; }
-  return { x: box.x, y: box.y, w, h };
-}
 const r0 = (v) => (v === null || v === undefined ? "–" : String(Math.round(v)));
 const compass = (d) => (d === null || d === undefined ? "" : ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"][Math.round(d / 22.5) % 16]);
 const textOn = (cat) => (cat === 1 ? HEX.dk1 : "FFFFFF");
-const border = (pt) => ({ type: "solid", pt, color: "FFFFFF" });
 
 function statusCell(cat, text, soft, split, extra = {}) {
   if (cat === null || cat === undefined) return { text: "–", options: { fill: { color: HEX.lt2 }, color: HEX.accent6, align: "center", valign: "middle", margin: 0, ...extra } };
@@ -110,50 +41,6 @@ function fcCell(cat, text) {
 function iceCell(v, text) {
   const k = v == null || v < 5 ? 0 : v < 30 ? 1 : v < 60 ? 2 : 3;
   return { text, options: { fill: { color: [HEX.lt2, "D7E5F7", "9DBFE8", "3F7FD0"][k] }, color: k === 3 ? "FFFFFF" : HEX.dk1, bold: k >= 2, fontSize: 11, align: "center", valign: "middle", margin: 0 } };
-}
-
-let section = null;
-function newSlide(master, sec) {
-  if (sec !== section) { pres.addSection({ title: sec }); section = sec; }
-  return pres.addSlide({ masterName: master, sectionTitle: sec });
-}
-function divider(sec, title, sub) {
-  const s = newSlide("SECTION", sec);
-  s.addText(title, { placeholder: "title" });
-  s.addText(sub, { placeholder: "body" });
-  return s;
-}
-
-// mini stoplight table beside a map: the same colours as the main table
-function sideTable(slide, y, title, rows, x = 11.2, w = W - MX - x) {
-  const body = [[{ text: title, options: { colspan: 2, bold: true, fontSize: 11, color: HEX.dk1, fill: { color: "FFFFFF" }, align: "left", valign: "bottom", margin: [0, 0, 0.04, 0] } }]];
-  for (const r of rows) {
-    body.push([
-      { text: r.key, options: { bold: true, fontSize: 12, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.08] } },
-      r.cell,
-    ]);
-  }
-  slide.addTable(body, { x, y, w, colW: [0.62, w - 0.62], rowH: [0.42].concat(rows.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Targets: ${title}` });
-  return y + 0.42 + rows.length * 0.3 + 0.18;
-}
-
-async function figureSlide(sec, fig, opts = {}) {
-  const s = newSlide("CONTENT", sec);
-  s.addText(opts.title || fig.title, { placeholder: "title" });
-  s.addText(fig.source || "", { placeholder: "source" });
-  const img = await image(fig.file);
-  const side = opts.side;
-  const box = { x: MX, y: 1.25, w: opts.figW || (side ? 10.5 : W - 2 * MX), h: 5.65 };
-  const pos = fit(img, box);
-  if (!side) pos.x += (box.w - pos.w) / 2;
-  s.addImage({ data: img.data, ...pos, altText: fig.title, objectName: fig.id || "figure" });
-  if (side) side(s, pos);
-  const cap = opts.caption !== undefined ? opts.caption : fig.note;
-  if (cap && pos.y + pos.h + 0.5 <= 6.95) {
-    s.addText(cap, { x: MX, y: pos.y + pos.h + 0.12, w: side ? 10.5 : W - 2 * MX, h: 0.4, fontSize: 14, color: C.accent6, align: "left", valign: "top", margin: 0, isTextBox: true, objectName: "Caption" });
-  }
-  s.addNotes(`${fig.title}. Source: ${fig.source || "see slide"}. ${fig.note || ""}`.trim());
-  return s;
 }
 
 // ------------------------------------------------------------- table slides
@@ -445,6 +332,7 @@ const sides = {
     if (f("pbl")) await figureSlide(sec, f("pbl"), { side: sides.pbl(mw, day), title: `Day ${day}: boundary layer height and wind` });
     if (day === 1 && brief.icing && f("icing")) await figureSlide(sec, f("icing"), { side: sides.icing(mw, day), title: `Day ${day} at 1 pm: possible icing by altitude`, caption: "" });
     if (day === 1 && F(mw, "compare_d1")) await figureSlide(sec, F(mw, "compare_d1"), { title: "Day 1 at 1 pm: do the models agree?" });
+    if (day === 1 && f("particles")) await figureSlide(sec, f("particles"), { title: "Day 1 at 1 pm: smoke, dust and fine particles", caption: "Smoke and dust cut visibility and change what the instruments see. Fire markers are fires the RRFS is burning, not new detections." });
     if (f("refs")) await figureSlide(sec, f("refs"), { side: sides.refs(mw, day), title: `Day ${day}: precipitation and low-ceiling chances` });
   }
 
@@ -453,6 +341,20 @@ const sides = {
     const rows = (day) => cellsFor(mw, day).map(({ t, c }) => ({ key: t.key, cell: statusCell(c.W.cat, `${r0(c.W.turn)}°`, false, false) }));
     let y = 1.25;
     for (const day of [1, 2]) y = sideTable(sl, y, `Day ${day} turning`, rows(day));
+  } });
+  if (F(mw, "traj_d1")) await figureSlide("Winds and soil", F(mw, "traj_d1"), { title: "Day 1: where the air comes from and goes", caption: "", figW: 7.2, side: (sl, pos) => {
+    const td = ((brief.traj.domains.midwest || {}).days || {})["1"];
+    if (!td) return;
+    const x = pos.x + pos.w + 0.4, w = W - MX - x, first = td.series[0];
+    const txt = (v, back) => (!v ? "–" : v.dir === "calm" ? "nearly calm" : `${back ? "from" : "toward"} ${v.dir}, ${v.km} km`);
+    const hd = (t, al = "center") => ({ text: t, options: { bold: true, fontSize: 11, color: HEX.accent6, fill: { color: "FFFFFF" }, align: al, valign: "bottom", margin: 0 } });
+    const plain = (t) => ({ text: t, options: { fontSize: 12, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "center", valign: "middle", margin: 0 } });
+    const body = [[hd("Box", "left"), hd(`Arrives, ${brief.traj.back_hours} h back`), hd(`Leaves, ${brief.traj.fwd_hours} h on`)]];
+    for (const t of mw.targets) body.push([{ text: t.key, options: { bold: true, fontSize: 12, color: HEX.dk1, fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.08] } }, plain(txt(td.targets[t.key].back[first.id], true)), plain(txt(td.targets[t.key].fwd[first.id], false))]);
+    const cw = (w - 0.62) / 2;
+    sl.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), border: border(1.5), objectName: "Air paths by target" });
+    sl.addText(`Numbers follow the ${first.label}. Arriving air is traced back from ${td.arrive}; leaving air forward from ${td.release}. Distances are straight lines from the box centre. These paths follow one wind level with no vertical motion or spreading. They are not a HYSPLIT run.`,
+      { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.2, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
   } });
   if (F(mw, "soil")) await figureSlide("Winds and soil", F(mw, "soil"), { title: "Soil state and precipitation on the way", caption: "Soil fields are from RRFS at 5 cm. Observed soil moisture (SMAP, SCAN, USCRN) is planned as a cross-check." });
 
@@ -514,6 +416,7 @@ const sides = {
     "Flight-day icing is NOAA's operational in-flight icing forecast: every 500 ft, a new run each hour, out to 18 hours.",
     "Icing on Days 1 to 3 is an estimate made here from RRFS cloud water below freezing. It shows where icing is possible and is not an official icing forecast.",
     "The Now slides are a snapshot from the time printed on them.",
+    "Smoke and dust come from RRFS and HRRR-Smoke. Air paths are computed here from model winds and are not a HYSPLIT run.",
   ]);
 
   // backup
@@ -527,7 +430,5 @@ const sides = {
   for (const t of mw.targets.filter((t) => t.priority !== 1)) { const f = F(mw, `meteogram_${t.key}`); if (f) await figureSlide("Backup", f, { title: `${t.name}: hour by hour to Day 3`, caption: "", side: sides.target(mw, t) }); }
   for (const t of (ca ? ca.targets : [])) { const f = F(ca, `meteogram_${t.key}`); if (f) await figureSlide("Backup", f, { title: `${t.name}: hour by hour to Day 3`, caption: "", side: sides.target(ca, t) }); }
 
-  await pres.writeFile({ fileName: deckPath });
-  await applyTheme(deckPath, THEME);
-  console.log("wrote", deckPath, (fs.statSync(deckPath).size / 1e6).toFixed(1), "MB");
+  await write(deckPath);
 })().catch((e) => { console.error(e); process.exit(1); });

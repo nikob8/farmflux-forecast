@@ -88,6 +88,15 @@ figure .paper { background: var(--paper); border-radius: 8px; padding: 8px; bord
 figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 figcaption { color: var(--muted); font-size: 13px; }
 .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+/* chemistry outlook: tinted cells, darker is higher */
+table.chem { border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; min-width: 760px; width: 100%; }
+table.chem th { font-weight: 600; font-size: 13px; color: var(--muted); padding: 2px 4px; text-align: center; }
+table.chem th.day { color: var(--ink); font-family: var(--display); font-size: 14px; }
+table.chem th.gap, table.chem td.gap { width: 10px; padding: 0; }
+table.chem td.name { text-align: left; white-space: nowrap; padding: 6px 10px; background: var(--chip); border-radius: 6px; }
+table.chem td.name b { font-family: var(--display); font-size: 15px; }
+table.chem td.name span { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+table.chem td.v { text-align: center; border-radius: 6px; height: 36px; font-weight: 600; font-size: 13px; background: var(--chip); }
 .player { display: flex; flex-direction: column; gap: 10px; }
 .player input[type=range] { flex: 1; min-width: 160px; max-width: 420px; accent-color: var(--accent); }
 .player .ptime { font-variant-numeric: tabular-nums; }
@@ -114,7 +123,7 @@ footer { color: var(--muted); font-size: 12.5px; padding: 0 0 40px; }
       <span class="draft">Automated draft · prototype</span>
     </div>
     <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#targets">Targets</a>
+      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#chemistry">Chemistry</a><a href="#targets">Targets</a>
       <a href="#outlook">Days 4 to 6</a><a href="#links">Links</a><a href="#method">Method</a>
     </nav>
   </div>
@@ -149,12 +158,12 @@ const PRODUCTS = [
   { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null };
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1 };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
-const view = () => (["overview", "now", "maps", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+const view = () => (["overview", "now", "maps", "chemistry", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 
 function figure(f, alt) {
   if (!f) return el("p", { class: "sub" }, "This product is not available for this run.");
@@ -252,6 +261,94 @@ function maps() {
     el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"),
       el("span", { class: "sub" }, p.perDay ? "Left and right arrow keys change the day." : "This product shows all three days in one figure.")),
     figure(fig(id)))];
+}
+// ---- chemistry: nitrogen species, emissions, smoke and dust, air paths
+const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "emission", name: "Emissions in the model" },
+  { id: "particles", name: "Smoke, dust and particles" }, { id: "traj", name: "Air paths" }];
+// one hue per species, light to dark; the darkest step carries white text
+const TINT = { nh3: [[1, "#eef5dc"], [2, "#cfe6a8"], [3, "#9ccb74"], [5, "#5fa650"], [Infinity, "#237039"]],
+  nox: [[0.5, "#fbeee0"], [1, "#f6d5ae"], [2, "#eeb074"], [4, "#e0823c"], [Infinity, "#a8451d"]],
+  col: [[2, "#eef5dc"], [4, "#cfe6a8"], [6, "#9ccb74"], [8, "#5fa650"], [Infinity, "#237039"]] };
+const tint = (kind, v) => { if (v == null) return null; const i = TINT[kind].findIndex(([lim]) => v < lim); return `background:${TINT[kind][i][1]};color:${i === 4 ? "#fff" : "#1c2430"}`; };
+const mm = (r, k, f = f1) => (r && r[k] != null ? `${f(r[k])} (${f(r[k + "_max"])})` : "–");
+const pathText = (x, back) => (!x ? "–" : x.dir === "calm" ? `nearly calm, ${x.km} km in ${x.hours} h` :
+  `${back ? "from the" : "toward the"} ${x.dir}, ${x.km} km in ${x.hours} h` + (x.left_map ? " (leaves the map)" : ""));
+function chemistry() {
+  const d = dom(), ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
+  if (!ch && !tj) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
+    el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
+  const out = [], cf = B.chem && B.chem.geoscf;
+  const ndays = d.days.filter((x) => ch && ch.days[x.day] && ch.days[x.day].nitrogen);
+  if (ndays.length) {
+    const h1 = el("tr", {}, el("th", {})), h2 = el("tr", {}, el("th", {}));
+    for (const x of ndays) {
+      h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "3" }, `Day ${x.day} · ${x.label}`));
+      h2.append(el("th", { class: "gap" }), el("th", {}, "NH3"), el("th", {}, "NOx"), el("th", {}, "NH3 col."));
+    }
+    const body = d.targets.map((t) => {
+      const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
+      for (const x of ndays) {
+        const r = ch.days[x.day].nitrogen[t.key] || {};
+        tr.append(el("td", { class: "gap" }),
+          el("td", { class: "v", style: tint("nh3", r.nh3), title: `${t.name}, day ${x.day}: ammonia near the surface ${f1(r.nh3)} ppb, highest ${f1(r.nh3_max)} ppb` }, f1(r.nh3)),
+          el("td", { class: "v", style: tint("nox", r.nox), title: `${t.name}, day ${x.day}: NO + NO2 near the surface ${f1(r.nox)} ppb, highest ${f1(r.nox_max)} ppb` }, f1(r.nox)),
+          el("td", { class: "v", style: tint("col", r.nh3_col), title: `${t.name}, day ${x.day}: ammonia column ${f1(r.nh3_col)} × 10¹⁵ molecules per cm²` }, f1(r.nh3_col)));
+      }
+      return tr;
+    });
+    out.push(el("section", { class: "card" },
+      el("h2", {}, "Nitrogen outlook by target"),
+      el("p", { class: "sub" }, `Box means for 1 to 2 pm local time from NASA GEOS-CF${cf ? ` (${cf.run} run)` : ""}. NH3 and NOx are near the surface in ppb; NH3 col. is the tropospheric column in 10¹⁵ molecules per cm². Darker means more, which is what the flights are looking for. There are no good-day thresholds yet.`),
+      el("div", { class: "scroll" }, el("table", { class: "chem" }, el("thead", {}, h1, h2), el("tbody", {}, body))),
+      el("div", { class: "key" }, el("span", {}, "NH3, ppb:"), ...TINT.nh3.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nh3[i - 1][0]} or more` : `${TINT.nh3[i - 1][0]} to ${lim}`)),
+        el("span", {}, "NOx, ppb:"), ...TINT.nox.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nox[i - 1][0]} or more` : `${TINT.nox[i - 1][0]} to ${lim}`)),
+        el("span", {}, "NH3 col. uses the same greens with steps at 2, 4, 6 and 8."))));
+  }
+  const avail = CHEM.filter((p) => d.days.some((x) => fig(`${p.id}_d${x.day}`)));
+  if (avail.length) {
+    const p = avail.find((x) => x.id === st.cprod) || avail[0];
+    const has = (n) => !!fig(`${p.id}_d${n}`);
+    const day = has(st.cday) ? st.cday : d.days.find((x) => has(x.day)).day;
+    st.cprod = p.id; st.cday = day;
+    const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day];
+    const row = (t, cells) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...cells.map((c) => el("td", {}, c)));
+    let head = [], rows = [], sub = "";
+    if (p.id === "nitrogen" && cd.nitrogen) {
+      head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
+      rows = d.targets.map((t) => { const r = cd.nitrogen[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
+      sub = `Box mean, with the highest grid value in brackets, for ${cd.nitrogen_time} and the hour after. Columns are in 10¹⁵ molecules per cm².`;
+    } else if (p.id === "emission" && cd.nitrogen) {
+      head = ["Target box", "NH3 from agriculture, ng/m²/s", "NO from soils, ng/m²/s", "Soil state in the draft table"];
+      rows = d.targets.map((t) => { const r = cd.nitrogen[t.key], c = (d.table[t.key] || {})[String(day)]; return row(t, [mm(r, "e_nh3"), mm(r, "e_no"), c && c.S.label ? c.S.label : "–"]); });
+      sub = "Box mean, with the highest grid value in brackets. These are the emissions GEOS-CF applies, from an inventory with a seasonal cycle and a soil model. They are not measurements, and the soil state beside them comes from RRFS.";
+    } else if (p.id === "particles" && cd.aerosol) {
+      head = ["Target box", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
+      rows = d.targets.map((t) => { const a = cd.aerosol[t.key], r = (cd.nitrogen || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
+      sub = "Box mean, with the highest grid value in brackets, 8 m above the ground. A model fire is a 3 km grid cell where the RRFS burns at 5 MW or more.";
+    } else if (p.id === "traj" && td) {
+      const first = td.series[0], rest = td.series.slice(1);
+      head = ["Target box", `Air arrives (${first.label})`, `Air leaves (${first.label})`, ...rest.map((x) => x.label)];
+      rows = d.targets.map((t) => { const r = td.targets[t.key]; return row(t, [pathText(r.back[first.id], true), pathText(r.fwd[first.id], false),
+        ...rest.map((x) => `arrives ${pathText(r.back[x.id], true)}; leaves ${pathText(r.fwd[x.id], false)}`)]); });
+      sub = `Arriving paths run ${B.traj.back_hours} hours back from ${td.arrive}. Leaving paths run ${B.traj.fwd_hours} hours on from ${td.release}. Distances are straight lines from the centre of the box. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
+    }
+    out.push(el("section", { class: "card" },
+      el("h2", {}, fig(`${p.id}_d${day}`).title),
+      el("div", { class: "row" }, seg(avail, p.id, (v) => { st.cprod = v; save(); render(); }, "Product")),
+      el("div", { class: "row" }, seg(d.days.map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !has(x.day) })), day, (v) => { st.cday = v; save(); render(); }, "Day"),
+        el("span", { class: "sub" }, "Left and right arrow keys change the day.")),
+      figure(fig(`${p.id}_d${day}`)),
+      sub ? el("p", { class: "sub" }, sub) : null,
+      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null));
+  }
+  out.push(el("section", { class: "card" }, el("h2", {}, "Where the chemistry comes from"),
+    el("table", { class: "plain" }, el("tbody", {},
+      [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
+       ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
+       ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
+       ["ECMWF CAMS", "Connected: the download works in the GitHub build with the project's Atmosphere Data Store key. Its maps are the next addition, as a second opinion beside GEOS-CF."]]
+        .map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b)))))));
+  return out;
 }
 function targets() {
   const d = dom();
@@ -416,10 +513,15 @@ function render() {
   for (const a of document.querySelectorAll("#tabs a")) a.getAttribute("href") === "#" + v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $("#stamp").textContent = `${B.cycle_label} model runs · built ${B.generated.replace("T", " ").replace("Z", " UTC")}`;
   const ds = $("#domseg"); ds.replaceChildren(...Object.values(B.domains).map((d) => el("button", { type: "button", "aria-pressed": String(d.key === dom().key), onclick: () => { st.dom = d.key; st.cell = null; save(); render(); } }, d.name)));
-  $("#main").replaceChildren(...({ overview, now, maps, targets, outlook, links, method })[v]().filter(Boolean));
+  $("#main").replaceChildren(...({ overview, now, maps, chemistry, targets, outlook, links, method })[v]().filter(Boolean));
 }
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 addEventListener("keydown", (e) => {
+  if (view() === "chemistry" && ["ArrowLeft", "ArrowRight"].includes(e.key) && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    const ok = dom().days.map((x) => x.day).filter((n) => fig(`${st.cprod}_d${n}`)), i = ok.indexOf(st.cday) + (e.key === "ArrowRight" ? 1 : -1);
+    if (ok[i] != null) { st.cday = ok[i]; save(); render(); }
+    return;
+  }
   if (view() !== "maps" || !["ArrowLeft", "ArrowRight"].includes(e.key) || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
   const p = PRODUCTS.find((x) => x.id === st.product);
   if (!p || !p.perDay) return;
