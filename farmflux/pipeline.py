@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from datetime import datetime, timedelta
 
 from . import fetch
@@ -26,6 +27,40 @@ def window_hours(cycle, days, max_fh, pad_end=0):
             for t in window_times(cycle, dom, day):
                 hrs.add(fh_of(cycle, t))
     return sorted(h for h in hrs if 0 < h <= max_fh)
+
+
+def second_pass(key: str, cyc: datetime, hours, dom_keys, status: list[str], budget: float = 240, pause: float = 15) -> list[str]:
+    """Ask again, slowly, for the hours a throttled source refused: one reader, a pause after each refusal.
+
+    The ECMWF bucket answers bursts with HTTP 503 but usually serves the same file a little later.
+    Returns the status lines with the recovered hours marked ok. Stops after ``budget`` seconds.
+    """
+    model = fetch.MODELS[key]
+    doms = [DOMAINS[k] for k in dom_keys]
+    if not all(fetch.grid_file(model, d).exists() for d in doms):
+        return status            # the source never answered, so there is nothing to build on
+
+    def missing():
+        return [h for h in hours if not all(fetch.hour_file(model, cyc, h, d).exists() for d in doms)]
+
+    todo = missing()
+    if not todo:
+        return status
+    print(f"[{key}] second pass for {len(todo)} refused hours")
+    t0 = time.time()
+    while todo and time.time() - t0 < budget:      # go round again while time is left
+        for h in todo:
+            if time.time() - t0 > budget:
+                break
+            fetch._throttled.clear()
+            try:
+                fetch.process_hour(key, cyc, h, dom_keys)
+            except Exception:  # noqa: BLE001  still refused: wait before the next try
+                time.sleep(pause)
+        todo = missing()
+    left = set(missing())
+    print(f"[{key}] still missing after the second pass: {sorted(left) or 'none'}")
+    return [f"{key} f{h:03d} " + ("ERROR still refused after a second pass" if h in left else "ok") for h in hours]
 
 
 def fetch_all(cycle: datetime, workers: int = 4) -> dict:
@@ -73,7 +108,8 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
             continue
         shift = fh_of(ec, cycle)
         hrs = [h + shift for h in hrs6 if h + shift <= 240]
-        note(key, ec, hrs, fetch.fetch_model(key, ec, hrs, GLOBAL_DOMS, workers=workers))
+        st = fetch.fetch_model(key, ec, hrs, GLOBAL_DOMS, workers=workers)
+        note(key, ec, hrs, second_pass(key, ec, hrs, GLOBAL_DOMS, st))
 
     # NOAA's AI global model can lag on AWS: use the newest cycle that is complete
     ai_cycle = fetch.latest_cycle("aigfs", cycle, need_fh=168)

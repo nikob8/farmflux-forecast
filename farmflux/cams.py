@@ -484,8 +484,14 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
     from . import chem as C, style as S
 
     S.setup()
+    # Use the GEOS-CF run the chemistry step already read: its fields are cached on disk, so the
+    # comparison shows the same run as the nitrogen maps and survives NASA's server dropping out.
+    seen = (brief.get("chem") or {}).get("geoscf")
     try:
-        t0, nt = C.cf_axis(C.COLLS["chm"][0])
+        if seen:
+            t0, nt = datetime.strptime(seen["first"], "%Y-%m-%dT%H:%MZ").replace(tzinfo=UTC), int(seen["hours"])
+        else:
+            t0, nt = C.cf_axis(C.COLLS["chm"][0])
         cf_run = (t0 - timedelta(minutes=30)).strftime("%HZ %-d %b")
     except Exception as e:  # noqa: BLE001
         print(f"cams: GEOS-CF not reachable for the comparison ({type(e).__name__}: {e})")
