@@ -39,29 +39,41 @@ def _session() -> requests.Session:
 # throttled source costs a few minutes instead of the whole build.
 GIVE_UP_AFTER = 3
 _throttled: dict[str, int] = {}
+# The same for a host that cannot be reached at all (no route, refused, no answer to the connection
+# attempt). One build lost 20 minutes waiting on a server that had stopped answering its machine.
+DOWN_AFTER = 2
+CONNECT_TIMEOUT = 15          # seconds to wait for a connection; the read timeout is per request
+_down: dict[str, int] = {}
 
 
 def http_get(url: str, headers: dict | None = None, tries: int = 7, timeout: int = 90) -> bytes:
     host = url.split("/")[2] if "://" in url else ""
     if _throttled.get(host, 0) >= GIVE_UP_AFTER:
         raise RuntimeError(f"503 {url} (host is throttling, not retried)")
-    last, slow = None, False
+    if _down.get(host, 0) >= DOWN_AFTER:
+        raise RuntimeError(f"{url} (host could not be reached, not retried)")
+    last, slow, cut = None, False, False
     for k in range(tries):
         try:
-            r = _session().get(url, headers=headers, timeout=timeout)
+            r = _session().get(url, headers=headers, timeout=(CONNECT_TIMEOUT, timeout))
             if r.status_code in (200, 206):
-                _throttled[host] = 0
+                _throttled[host] = _down[host] = 0
                 return r.content
             if r.status_code in (403, 404):
                 raise FileNotFoundError(f"{r.status_code} {url}")
-            last, slow = RuntimeError(f"{r.status_code} {url}"), r.status_code == 503
+            last, slow, cut = RuntimeError(f"{r.status_code} {url}"), r.status_code == 503, False
         except FileNotFoundError:
             raise
-        except Exception as e:  # network hiccup: retry
-            last, slow = e, False
-        time.sleep(1.5 * (k + 1) + random.random() * 2)   # 503 "slow down" needs patience
+        except requests.ConnectionError as e:  # could not connect, or the connection was cut
+            last, slow, cut = e, False, True
+        except Exception as e:  # other network hiccup: retry
+            last, slow, cut = e, False, False
+        if k < tries - 1:
+            time.sleep(1.5 * (k + 1) + random.random() * 2)   # 503 "slow down" needs patience
     if slow:
         _throttled[host] = _throttled.get(host, 0) + 1
+    if cut:
+        _down[host] = _down.get(host, 0) + 1
     raise last
 
 
@@ -196,13 +208,19 @@ def hour_file(model: Model, cycle: datetime, fh: int, dom: Domain, tag: str = ""
     return DATA / model.key / cycle.strftime("%Y%m%d%H") / f"f{fh:03d}{tag}_{dom.key}.npz"
 
 
-def process_hour(model_key: str, cycle: datetime, fh: int, dom_keys, names=None, tag: str = "", **kw) -> str:
-    """Fetch, decode, crop and save one forecast hour. Returns a short status line."""
+def process_hour(model_key: str, cycle: datetime, fh: int, dom_keys, names=None, tag: str = "",
+                 deadline: float | None = None, **kw) -> str:
+    """Fetch, decode, crop and save one forecast hour. Returns a short status line.
+
+    ``deadline`` (seconds since the epoch) is when this source's time is up: an hour that has not
+    started by then is reported as skipped instead of asked for."""
     model = MODELS[model_key]
     doms = [DOMAINS[k] for k in dom_keys]
     todo = [d for d in doms if not hour_file(model, cycle, fh, d, tag).exists()]
     if not todo:
         return f"{model_key} f{fh:03d}{tag} cached"
+    if deadline is not None and time.time() > deadline:
+        return f"{model_key} f{fh:03d}{tag} ERROR skipped: the time allowed for this source was used up"
     pats = model.fields if names is None else {k: v for k, v in model.fields.items() if k in names}
     try:
         rng = message_ranges(model, cycle, fh, pats, **kw)
@@ -224,7 +242,10 @@ def process_hour(model_key: str, cycle: datetime, fh: int, dom_keys, names=None,
 
 
 def fetch_model(model_key: str, cycle: datetime, hours, dom_keys=("midwest", "california"),
-                names=None, workers: int = 4, tag: str = "", verbose: bool = True, **kw) -> list[str]:
+                names=None, workers: int = 4, tag: str = "", verbose: bool = True, budget: float | None = None,
+                **kw) -> list[str]:
+    """Fetch every hour of one model run. ``budget`` is the number of seconds after which hours that
+    have not started are skipped, so a throttled source cannot hold up the whole build."""
     model = MODELS[model_key]
     hours = list(hours)
     if not hours:
@@ -237,10 +258,11 @@ def fetch_model(model_key: str, cycle: datetime, hours, dom_keys=("midwest", "ca
         return [f"{model_key} f{fh:03d}{tag} ERROR {type(e).__name__}: {e}" for fh in hours]
     out = []
     t0 = time.time()
+    deadline = t0 + budget if budget else None
     if model.kind == "ecmwf":      # this bucket throttles parallel readers
         workers = min(workers, 2)
     with ProcessPoolExecutor(workers) as ex:
-        futs = {ex.submit(process_hour, model_key, cycle, fh, dom_keys, names, tag, **kw): fh for fh in hours}
+        futs = {ex.submit(process_hour, model_key, cycle, fh, dom_keys, names, tag, deadline, **kw): fh for fh in hours}
         for f in as_completed(futs):
             try:
                 out.append(f.result())

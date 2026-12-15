@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -87,6 +87,7 @@ def _dap_arrays(payload: bytes) -> dict:
     return out
 
 
+@lru_cache(maxsize=None)
 def cf_axis(coll: str) -> tuple[datetime, int]:
     """(valid time of the first step, number of hourly steps) of the newest forecast."""
     das = fetch.http_get(GDS.format(coll=coll) + ".das", tries=3, timeout=60).decode("latin-1")
@@ -95,6 +96,7 @@ def cf_axis(coll: str) -> tuple[datetime, int]:
     return t0, int(re.search(r'grads_size "(\d+)"', block).group(1))
 
 
+@lru_cache(maxsize=None)
 def _cf_dims(coll: str) -> dict:
     dds = fetch.http_get(GDS.format(coll=coll) + ".dds", tries=3, timeout=60).decode("latin-1")
     return {m.group(1): m.group(2).count("[") for m in re.finditer(r"Float32 (\w+)((?:\[[^\]]+\])+);", dds)}
@@ -141,8 +143,9 @@ def cf_grid(dom: Domain, d: dict) -> tuple[Grid, tuple]:
 
 def cf_fields(valid: datetime, t0: datetime, nt: int) -> dict | None:
     """Everything this module draws from GEOS-CF for one hour, in plotting units."""
-    with ThreadPoolExecutor(3) as ex:
-        got = dict(zip(COLLS, ex.map(lambda k: cf_fetch(k, valid, t0, nt), COLLS)))
+    # One request after another on one kept-alive connection. NASA's server stopped answering a build
+    # machine that opened a new connection for each of some fifty requests.
+    got = {k: cf_fetch(k, valid, t0, nt) for k in COLLS}
     if got["chm"] is None:
         return None
     c, x, m = got["chm"], got["xgc"] or {}, got["ems"] or {}

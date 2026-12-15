@@ -33,8 +33,10 @@ import json
 import re
 import sys
 import zipfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -315,6 +317,7 @@ def _safe(fn, g, *args):
 
 
 # ------------------------------------------------------------------- GEOS-CF
+@lru_cache(maxsize=None)
 def _cf_axis(url: str) -> tuple[datetime, int]:
     das = fetch.http_get(url + ".das", tries=3, timeout=60).decode("latin-1")
     block = das[das.index("time {"):]
@@ -692,6 +695,11 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
         clocks = [_clock(dom, p["time"]) for p in sorted(seen, key=lambda p: p["time"])]
         pass_text = ("pass near " + clocks[0]) if len(clocks) == 1 else ("passes near " + " and ".join(clocks)) if clocks else "no data"
         cf = _try(geoscf, when, folder)
+        if cf is None:                       # NASA's server sometimes shuts a build machine out for a few minutes
+            time.sleep(45)
+            fetch._down.clear()
+            _cf_axis.cache_clear()
+            cf = _try(geoscf, when, folder)
         ca = _try(cams_at, day, when)
         rec = {"pass": _clock(dom, when), "pass_utc": f"{when:%H:%MZ}", "pass_from": seen_by, "passes": clocks,
                "geoscf": ({"source": cf["source"], "run": cf["run"],

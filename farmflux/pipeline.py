@@ -100,6 +100,9 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
 
     # ECMWF's 12Z run reaches the open-data bucket near 19:45 UTC, after an afternoon briefing is built.
     # Use the newest run that reaches a week ahead (the 06Z and 18Z runs stop at 144 hours).
+    # Both come from one bucket that throttles on busy afternoons. Each model gets a few minutes; when
+    # the bucket refused most of the first one, the second gets half, so a bad hour costs minutes, not half an hour.
+    hard = False
     for key in ("ifs", "aifs"):
         ec = fetch.latest_cycle(key, cycle, need_fh=168, back=4)
         if ec is None:
@@ -108,8 +111,10 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
             continue
         shift = fh_of(ec, cycle)
         hrs = [h + shift for h in hrs6 if h + shift <= 240]
-        st = fetch.fetch_model(key, ec, hrs, GLOBAL_DOMS, workers=workers)
-        note(key, ec, hrs, second_pass(key, ec, hrs, GLOBAL_DOMS, st))
+        st = fetch.fetch_model(key, ec, hrs, GLOBAL_DOMS, workers=workers, budget=120 if hard else 240)
+        st = second_pass(key, ec, hrs, GLOBAL_DOMS, st, budget=60 if hard else 150)
+        note(key, ec, hrs, st)
+        hard = hard or sum("ERROR" in x or "MISSING" in x for x in st) > len(st) / 2
 
     # NOAA's AI global model can lag on AWS: use the newest cycle that is complete
     ai_cycle = fetch.latest_cycle("aigfs", cycle, need_fh=168)
