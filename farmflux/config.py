@@ -164,10 +164,19 @@ class Thresholds:
     turn_green: float = 30.0
     turn_yellow: float = 60.0
     gust_red: float = 18.0
-    # T categories from window-maximum 2 m temperature (deg C)
+    # T carries no judgement: the table shows the window-maximum 2 m temperature (deg C).
+    # The words below are only a plain description for notes.
     t_bins: tuple = ((5.0, "cold"), (15.0, "cool"), (28.0, "warm"), (99.0, "hot"))
-    # S categories from 0-5 cm soil temperature (deg C) and volumetric moisture
+    # S: is the soil likely to emit more nitrogen species? A first guess to be tuned.
+    # From 0-5 cm soil temperature (deg C), volumetric moisture and precipitation before the window.
+    #   frozen        soil stays at or below s_thaw_c through the window            -> unfavorable
+    #   thawing       soil was at or below s_frozen_c in the s_thaw_lookback_h hours
+    #                 before the window and rises above s_thaw_c during it         -> favorable
+    #   dry           moisture below s_dry                                          -> marginal
+    #   moist, wet, recent precip (unfrozen)                                        -> favorable
     s_frozen_c: float = 0.0
+    s_thaw_c: float = 0.5
+    s_thaw_lookback_h: int = 12
     s_dry: float = 0.15
     s_wet: float = 0.30
     recent_rain_mm: float = 5.0

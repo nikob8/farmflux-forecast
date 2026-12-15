@@ -70,7 +70,7 @@ WPC charts and SPC outlooks are downloaded from the NOAA websites at build time.
 
 - Target boxes are rough rectangles, not the flight plans.
 - Precipitation is the model total of rain, snow, sleet and freezing rain (liquid equivalent); the types are not separated yet.
-- T and S are categories only; nothing decides yet whether they are favorable.
+- T is a number with no judgement. S is favorable when the soil is thawing or moist (a first guess from the forecaster's guidance, thresholds in `farmflux/config.py`). The day's headline counts P, C and W only.
 - The 2 m/s wind minimum marks calm California valley days as unfavorable.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.

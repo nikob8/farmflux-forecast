@@ -32,9 +32,7 @@ const THEME = {
 };
 const HEX = THEME.colors;
 const SOFT = ["BFE3C6", "FAE7A8", "F3C3BF"];      // lighter status fills for the low-confidence days
-const TINT_T = { cold: "DCE8F7", cool: "EAF0F6", warm: "FBE6D4", hot: "F6CDB5" };
-const TINT_S = { frozen: "DCE8F7", dry: "F1E7CF", moist: "DDEEDD", wet: "C3E3DF", "recent precip": "B5DDE9" };
-const S_SHORT = { frozen: "frozen", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
+const S_SHORT = { frozen: "frozen", thawing: "thaw", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
 
 const pres = new pptxgen();
 pres.layout = "LAYOUT_WIDE";                      // 13.33 x 7.5 in
@@ -180,8 +178,8 @@ function stoplightSlide(sec, dom) {
       if (c.C.cu) row.push({ text: "Cu", options: { fill: { color: HEX.accent5 }, color: "FFFFFF", bold: true, align: "center", valign: "middle", margin: 0 } });
       else row.push(statusCell(c.C.cat, r0(c.C.lcc), soft, c.C.split));
       row.push(statusCell(c.W.cat, r0(c.W.ws), soft, c.W.split));
-      row.push({ text: c.T.tmax === null ? "–" : `${Math.round(c.T.tmax)}°`, options: { fill: { color: TINT_T[c.T.label] || HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", margin: 0 } });
-      row.push({ text: S_SHORT[c.S.label] || "–", options: { fill: { color: TINT_S[c.S.label] || HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", fontSize: 10, margin: 0 } });
+      row.push({ text: c.T.tmax === null ? "–" : `${Math.round(c.T.tmax)}°`, options: { fill: { color: HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", margin: 0 } });
+      row.push(statusCell(c.S.cat, S_SHORT[c.S.label] || "–", soft, false, { fontSize: 10 }));
       notes.push(`${t.key} day ${d.day}: precipitation on ${r0(c.P.share)}% of box (${(c.P.rain_mm ?? 0).toFixed(1)} mm mean${c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : ""}${c.P.spc ? `, SPC ${c.P.spc}` : ""}); low cloud ${r0(c.C.lcc)}%${c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : ""}; wind ${c.W.ws != null ? c.W.ws.toFixed(1) : "–"} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)} deg; max temp ${c.T.tmax != null ? c.T.tmax.toFixed(1) : "–"} C; soil ${c.S.label || "–"}; models ${c.models.join(", ")}.`);
     }
     rows.push(row);
@@ -201,7 +199,7 @@ function stoplightSlide(sec, dom) {
     x += 0.3 + w + 0.1;
   }
   y += 0.38;
-  s.addText("Numbers in cells: P share of the box with precipitation of any type (%), C low cloud cover (%), W boundary-layer wind (m/s), T afternoon maximum (°C), S soil state. A question mark means the models disagree. T and S are categories only until the team defines favorable.",
+  s.addText("Numbers in cells: P share of the box with precipitation of any type (%), C low cloud cover (%), W boundary-layer wind (m/s), T afternoon maximum (°C), S soil state. A question mark means the models disagree. T is a number with no judgement. S is favorable when the soil is thawing or moist (a first guess). The day's headline counts P, C and W.",
     { x: MX, y, w: W - 2 * MX, h: 0.5, fontSize: 11, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Table reading guide" });
   y += 0.5;
   // one line per day
@@ -408,7 +406,8 @@ const sides = {
     ["P", `Share of the box with precipitation of ${th.wet_mm} mm or more, or radar echo of ${th.refl_dbz} dBZ or more`, `under ${th.p_green_max}%`, `${th.p_green_max} to ${th.p_red_min}%, or any SPC thunderstorm area`, `${th.p_red_min}% or more, or SPC slight risk and above`],
     ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft.toLocaleString()} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft.toLocaleString()} ft over ${th.c_red_share}% or more`],
     ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s, turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
-    ["T, S", "Afternoon maximum temperature; soil temperature, moisture and recent precipitation", { text: "Categories only. No colour judgement until the team defines favorable.", options: { colspan: 3, color: HEX.accent6 } }],
+    ["T", "Afternoon maximum 2 m temperature", { text: "A number only, so the team knows if it is hot or cold. No judgement.", options: { colspan: 3, color: HEX.accent6 } }],
+    ["S", "Soil temperature and water near 5 cm, and precipitation before the window", `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more`, `dry: soil water under ${th.s_dry}`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   s.addTable(mrows, { x: MX, y: 1.3, w: W - 2 * MX, colW: [1.05, 3.95, 2.45, 2.45, 2.433], fontSize: 12, color: HEX.dk1, valign: "middle", border: { type: "solid", pt: 1, color: "D9DEE5" }, objectName: "Draft thresholds" });
   s.addText([

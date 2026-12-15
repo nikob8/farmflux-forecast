@@ -126,6 +126,16 @@ def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: boo
         out["gust"] = float(df["gust"].max())
     if "t2m" in df:
         out["tmax"] = float(df["t2m"].max())
+    if "tsoil" in df and df["tsoil"].notna().any():
+        out["tsoil_max"] = float(df["tsoil"].max())
+        # coldest box-mean soil temperature in the hours before the window (the night before)
+        before = []
+        for h in range(1, TH.s_thaw_lookback_h + 1):
+            a = run.get("tsoil_c", times[0] - timedelta(hours=h))
+            if a is not None and np.isfinite(a[mask]).any():
+                before.append(float(np.nanmean(a[mask])))
+        if before:
+            out["tsoil_before"] = min(before)
     prior = run.accum(run.cycle, t0) if run.fh(t0) > 0 else None
     if prior is not None:
         out["rain_prior"] = float(np.nanmean(prior[mask]))
@@ -169,14 +179,26 @@ def t_label(tmax: float) -> str:
 
 
 def s_label(n: dict) -> str | None:
+    """Soil state in one word. Temperature decides first, then moisture."""
     if "soilw" not in n:
         return None
-    if n.get("tsoil", 5.0) <= TH.s_frozen_c:
+    warmest = n.get("tsoil_max", n.get("tsoil", 5.0))
+    if warmest <= TH.s_thaw_c:
         return "frozen"
+    if n.get("tsoil_before", 5.0) <= TH.s_frozen_c:
+        return "thawing"
     base = "dry" if n["soilw"] < TH.s_dry else ("wet" if n["soilw"] >= TH.s_wet else "moist")
     if n.get("rain_prior", 0.0) >= TH.recent_rain_mm:
         return "recent precip"
     return base
+
+
+S_CAT = {"frozen": R, "dry": Y, "thawing": G, "moist": G, "wet": G, "recent precip": G}
+
+
+def cat_s(label: str | None) -> int | None:
+    """Favorable when the soil is thawing or moist, so likely to emit more nitrogen species."""
+    return S_CAT.get(label) if label else None
 
 
 def is_cumulus(n: dict, p_cat: int) -> bool:
@@ -253,14 +275,16 @@ def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | N
                  "gust": _mean(models, "gust"),
                  "wd": next((m["wd"] for m in models if "wd" in m), None),
                  "level": next((m.get("wlevel") for m in models if m.get("wlevel")), None)}
-    # T and S: categories only, colour left to the forecaster
+    # T is neutral: a number, no status colour.
     tmax = _mean(models, "tmax")
     cell["T"] = {"label": t_label(tmax) if tmax is not None else None, "tmax": tmax,
                  "tsoil": _mean(models, "tsoil")}
+    # S: favorable when the soil is thawing or moist (a first guess, see config.py)
     soil = [m for m in models if "soilw" in m]
-    merged = {k: _mean(soil, k) for k in ("soilw", "tsoil", "rain_prior")} if soil else {}
+    merged = {k: _mean(soil, k) for k in ("soilw", "tsoil", "tsoil_max", "tsoil_before", "rain_prior")} if soil else {}
     merged = {k: v for k, v in merged.items() if v is not None}
-    cell["S"] = {"label": s_label(merged) if merged else None, **merged,
+    s_lab = s_label(merged) if merged else None
+    cell["S"] = {"label": s_lab, "cat": cat_s(s_lab), **merged,
                  "prior_hours": next((m.get("prior_hours") for m in soil if m.get("prior_hours")), None)}
     cell["hpbl"] = _mean(models, "hpbl")
     return cell

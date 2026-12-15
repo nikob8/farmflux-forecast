@@ -134,7 +134,7 @@ const r0 = (v) => (v == null ? "–" : String(Math.round(v)));
 const f1 = (v) => (v == null ? "–" : v.toFixed(1));
 const compass = (d) => (d == null ? "" : ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"][Math.round(d / 22.5) % 16]);
 const CAT = ["favorable", "marginal", "unfavorable"];
-const S_SHORT = { frozen: "frozen", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
+const S_SHORT = { frozen: "frozen", thawing: "thaw", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
 const MODEL = { rrfs: "RRFS", hrrr: "HRRR", refs: "REFS", refs_eas: "REFS", hrrrcast: "HRRR-Cast (AI)", gfs: "GFS", ifs: "ECMWF IFS", aifs: "ECMWF AIFS (AI)", aigfs: "AIGFS (AI)" };
 const PRODUCTS = [
   { id: "clouds", name: "Cloud and precipitation", perDay: true }, { id: "ceiling", name: "Ceilings", perDay: true },
@@ -190,8 +190,8 @@ function overview() {
         : statusBtn(c.C.cat, r0(c.C.lcc), soft, c.C.split, `${w}clouds ${CAT[c.C.cat] || "no data"}, low cloud ${r0(c.C.lcc)}%`, key);
       tr.append(el("td", { class: "c" }, cb));
       tr.append(el("td", { class: "c" }, statusBtn(c.W.cat, r0(c.W.ws), soft, c.W.split, `${w}wind ${CAT[c.W.cat] || "no data"}, ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}`, key)));
-      tr.append(el("td", { class: "c" }, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}${c.T.label || ""}, maximum ${f1(c.T.tmax)} °C`, key)));
-      tr.append(el("td", { class: "c" }, statusBtn(null, S_SHORT[c.S.label] || "–", false, false, `${w}soil ${c.S.label || "no data"}`, key)));
+      tr.append(el("td", { class: "c" }, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}maximum temperature ${f1(c.T.tmax)} °C (no judgement)`, key)));
+      tr.append(el("td", { class: "c" }, statusBtn(c.S.cat ?? null, S_SHORT[c.S.label] || "–", soft, false, `${w}soil ${c.S.label || "no data"}${c.S.cat != null ? ", " + CAT[c.S.cat] : ""}`, key)));
     }
     body.append(tr);
   }
@@ -231,7 +231,7 @@ function detail() {
       el("div", {}, el("dt", {}, "Clouds"), el("dd", {}, pill(c.C.cat), ` low cloud ${r0(c.C.lcc)}%` + (c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : "") + (c.C.cu ? ", fair-weather cumulus flag" : ""))),
       el("div", {}, el("dt", {}, "Wind"), el("dd", {}, pill(c.W.cat), ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
       el("div", {}, el("dt", {}, "Temperature"), el("dd", {}, `${c.T.label || "–"}, maximum ${f1(c.T.tmax)} °C` + (c.T.tsoil != null ? `, soil ${f1(c.T.tsoil)} °C` : ""))),
-      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null ? `, ${f1(c.S.rain_prior)} mm of model precipitation in the ${c.S.prior_hours} h before` : "")))),
+      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null ? `, ${f1(c.S.rain_prior)} mm of model precipitation in the ${c.S.prior_hours} h before` : "")))),
     rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Precip, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
 }
 
@@ -256,7 +256,7 @@ function targets() {
     if (!c) return null;
     const pill = (cat, txt) => el("span", { class: "pill " + (cat == null ? "sn" : "s" + cat + (c.coarse ? " soft" : "")) }, txt);
     return el("tr", {}, el("td", {}, `Day ${day.day} · ${day.label}`), el("td", {}, pill(c.P.cat, r0(c.P.share) + "%")), el("td", {}, c.C.cu ? el("span", { class: "pill scu" }, "Cu") : pill(c.C.cat, r0(c.C.lcc) + "%")),
-      el("td", {}, pill(c.W.cat, `${f1(c.W.ws)} m/s ${compass(c.W.wd)}`)), el("td", {}, r0(c.W.turn) + "°"), el("td", {}, r0(c.hpbl)), el("td", {}, `${f1(c.T.tmax)} (${c.T.label || "–"})`), el("td", {}, c.S.label || "–"), el("td", {}, c.models.map((m) => MODEL[m] || m).join(", ")));
+      el("td", {}, pill(c.W.cat, `${f1(c.W.ws)} m/s ${compass(c.W.wd)}`)), el("td", {}, r0(c.W.turn) + "°"), el("td", {}, r0(c.hpbl)), el("td", {}, f1(c.T.tmax)), el("td", {}, c.S.cat != null ? pill(c.S.cat, c.S.label) : (c.S.label || "–")), el("td", {}, c.models.map((m) => MODEL[m] || m).join(", ")));
   });
   return [el("section", { class: "card" },
     el("h2", {}, `${t.name}: hour by hour`),
@@ -327,10 +327,11 @@ function method() {
     ["P", `Share of the box with ${th.wet_mm} mm of precipitation or ${th.refl_dbz} dBZ of radar echo`, `under ${th.p_green_max}%`, `${th.p_green_max} to ${th.p_red_min}%, or an SPC thunderstorm area`, `${th.p_red_min}% or more, or SPC slight risk and above`],
     ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft} ft over ${th.c_red_share}% or more`],
     ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s and turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
-    ["T, S", "Afternoon maximum; soil temperature, moisture and recent precipitation", "categories only", "", ""],
+    ["T", "Afternoon maximum 2 m temperature", "a number only, no judgement", "", ""],
+    ["S", `Soil temperature and water near 5 cm, and precipitation before the window`, `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more`, `dry: soil water under ${th.s_dry}`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   return [el("section", { class: "card" }, el("h2", {}, "How the draft table is made"),
-    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. Target boxes are placeholders. T and S carry no colour judgement until the team defines what favorable means for them. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
+    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. Target boxes are placeholders. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Column", "Measured in the flight window", "Favorable", "Marginal", "Unfavorable"].map((h) => el("th", {}, h)))), el("tbody", {}, rule.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))))))),
   el("section", { class: "card" }, el("h2", {}, "Model runs on this page"),
     el("p", { class: "sub" }, "Day 1 combines HRRR and RRFS with REFS ensemble probabilities. Days 2 and 3 use RRFS. Days 4 and 5 use the vote of the global models."),
