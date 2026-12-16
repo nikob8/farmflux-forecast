@@ -442,6 +442,7 @@ function productCard(d, list, prodKey, dayKey) {
       const cSub = (fr) => `Box means for ${fr.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment.` +
         (fr.geoscf ? "" : ` NASA's newest GEOS-CF forecast${B.chem && B.chem.geoscf && B.chem.geoscf.run ? ` (${B.chem.geoscf.run} run)` : ""} does not reach this hour, so only CAMS is shown here.`) +
         (fr.cams_step ? (fr.between ? ` CAMS gives these fields every 3 hours, so this hour is filled in between its ${fr.cams_step} steps.` : ` This hour is CAMS's own ${fr.cams_step} step.`) : "") +
+        (fr.low_sun ? ` Its ${fr.low_sun} ${fr.low_sun.includes(" and ") ? "steps are" : "step is"} taken with the sun low or down, when the air near the ground mixes little and ammonia there runs higher, so this filled-in value leans that way and can run ahead of the real evening rise or behind the morning fall.` : "") +
         ` Columns are in 10¹⁵ molecules per cm²: troposphere for GEOS-CF, whole atmosphere for CAMS, which for ammonia is nearly the same. The lowest level of CAMS sits nearer the ground than that of GEOS-CF, which alone can make CAMS read higher close to sources. Where the two models differ, treat the amount as uncertain.`;
       const frames = (rec.hours || []).filter((x) => fig(x.fig));
       if (frames.length > 1) useHours(frames, rec.hours[rec.mid].h, "the two models", (fr) => [cSub(fr), cRows(fr)]);

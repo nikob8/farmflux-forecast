@@ -287,6 +287,23 @@ def load(run: datetime, root: Path | None = None) -> dict | None:
     return out
 
 
+LOW_SUN = 15.0      # degrees above the horizon; below this the mixing layer is shallow or gone
+
+
+def sun_deg(dom, when: datetime) -> float:
+    """Height of the sun over the middle of a region, in degrees.
+
+    Near-surface ammonia in the models is several times higher in the shallow layer of early morning
+    and evening than in the mixed afternoon. An hour filled in between a midday step and one taken
+    with the sun low or down is pulled toward that higher value, and the page says so.
+    """
+    import numpy as np
+    from .current import cos_zenith
+
+    w, e, s, n = dom.extent
+    return float(np.degrees(np.arcsin(np.clip(cos_zenith(when, (w + e) / 2, (s + n) / 2), -1, 1))))
+
+
 def fields_at(data: dict, when: datetime) -> dict | None:
     """Plotting units at one time, interpolated between forecast steps:
     ppb near the surface, 10^15 molecules per cm2 for columns, micrograms per m3 for PM2.5."""
@@ -547,6 +564,9 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
                 a, b = ca["between"]
                 fr = {"h": h, "clock": clock, "time": fmt_local(dom, when), "fig": fid, "cams": numbers(dom, ca),
                       "cams_step": f"{a:%HZ}" if a == b else f"{a:%HZ} and {b:%HZ}", "between": a != b}
+                low = [t for t in (a, b) if a != b and sun_deg(dom, t) < LOW_SUN]
+                if low:                                   # an hour filled in from a step near sunrise, sunset or dark
+                    fr["low_sun"] = " and ".join(f"{t:%HZ}" for t in low)
                 if cf:
                     fr["geoscf"] = {k: {n: v[n] for n in ("nh3", "nox", "nh3_col") if n in v}
                                     for k, v in C.cf_numbers(dom, cf).items()}
