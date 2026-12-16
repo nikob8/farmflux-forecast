@@ -64,7 +64,7 @@ def second_pass(key: str, cyc: datetime, hours, dom_keys, status: list[str], bud
 
 
 def wait_for_run(key: str, cycle: datetime, last_fh: int, first_fh: int,
-                 most_min: float = 30, every_s: float = 60) -> bool:
+                 most_min: float = 40, every_s: float = 60) -> bool:
     """Give a run that is still arriving time to finish.
 
     True when the file for ``last_fh`` is on the server, at once or after waiting. A run whose file
@@ -119,7 +119,8 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
     note("hrrrcast", cycle, hrs, st)
 
     # Global models every 6 h out to a week. The 12Z GFS finishes arriving near 16:20 UTC: a build
-    # started while it is still arriving waits for it, instead of drawing a week with holes in it.
+    # started while it is still arriving waits for it (the whole run takes about 45 minutes to arrive),
+    # instead of drawing a week with holes in it.
     hrs6 = list(range(6, 169, 6))
     wait_for_run("gfs", cycle, last_fh=hrs6[-1], first_fh=hrs6[0])
     note("gfs", cycle, hrs6, fetch.fetch_model("gfs", cycle, hrs6, GLOBAL_DOMS, workers=workers))
