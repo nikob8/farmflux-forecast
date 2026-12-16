@@ -7,9 +7,10 @@ This is not HYSPLIT or STILT. Each path follows one horizontal wind field of a w
 no vertical motion, no mixing and no dispersion, so a path is a first look at the transport
 direction and distance, not a footprint.
 
-Two figures a day: paths from the centre of each target box with every wind source side by side
-(how much the models differ), and paths from a grid of points across each whole box with one wind
-source (how the origin and the outflow differ across the box).
+Two kinds of figure a day: paths from the centre of each target box with every wind source side
+by side (how much the models differ), and paths from a grid of points across each whole box with
+one wind source (how the origin and the outflow differ across the box). The grid is drawn once
+for every hour of the flight window, so the page can step through the day.
 
 Method: winds are interpolated linearly in space and time (hourly fields for the 3 km models,
 6-hourly for GFS) and integrated with a two-stage (Heun) step of 5 minutes. A path ends where
@@ -18,8 +19,10 @@ it leaves the stored map area.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from bisect import bisect_right
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -29,7 +32,7 @@ from matplotlib import patheffects
 from scipy.ndimage import map_coordinates
 
 from . import fetch, maps as M, style as S
-from .config import BRIEF_DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
+from .config import BRIEF_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 from .cube import LCC_GRIDS, Run
 
 R_EARTH = 6371229.0
@@ -318,6 +321,24 @@ def grid_figure(dom: Domain, label: str, bundles: dict, arrive: datetime, releas
     return M.save(L.fig, out)
 
 
+def _render(job) -> str:
+    """Draw one grid frame in a worker process. ``job``: (domain key, wind label, bundles, time, path)."""
+    key, label, bundles, when, out = job
+    S.setup()
+    return str(grid_figure(DOMAINS[key], label, bundles, when, when, Path(out)))
+
+
+def render_frames(jobs: list, workers: int | None = None) -> None:
+    """Draw the grid frames, several at a time: there are seven a day for every region."""
+    workers = workers or max(1, min(4, os.cpu_count() or 1))
+    if workers == 1 or len(jobs) < 3:
+        for j in jobs:
+            _render(j)
+        return
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        list(pool.map(_render, jobs))
+
+
 # ---------------------------------------------------------------------- main
 def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
     S.setup()
@@ -326,9 +347,13 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
     man = json.loads((fetch.DATA / f"manifest_{cycle:%Y%m%d%H}.json").read_text()) if (
         fetch.DATA / f"manifest_{cycle:%Y%m%d%H}.json").exists() else {"models": {}}
     block = {"back_hours": BACK_HOURS, "fwd_hours": FWD_HOURS, "domains": {}}
+    hours = list(range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1))          # local hours of the flight window
+    jobs = []
     for dom in BRIEF_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if not f["id"].startswith(("traj_", "trajgrid_"))]
+        for old in (out / dom.key).glob("trajgrid_d*.png"):
+            old.unlink()
         grids = {t.key: box_grid(t.box) for t in dom.targets}
         winds = {}
         for sid, model, level, lw, ls in SERIES:
@@ -346,6 +371,7 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
                 continue
             label = info["days"][day - 1]["label"]
             date = day_date(cycle, dom, day)
+            times = [local_to_utc(dom, date, h) for h in hours]
             arrive = local_to_utc(dom, date, (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2)
             release = local_to_utc(dom, date, FLIGHT_WINDOW[0])
             use = [s for s in SERIES if s[0] in winds
@@ -371,26 +397,52 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict:
                 "id": f"traj_d{day}", "group": "Chemistry", "title": f"Air paths to and from the targets, {label}",
                 "source": "Computed here from " + " and ".join(sorted({winds[s[0]].run.init_label() for s in use})) + " winds",
                 "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{p.name}"})
-            # the grid over each whole box, with the first wind source of the day
-            sid, model, level, lw, ls = use[0]
-            w, bundles = winds[sid], {}
-            rec["grid"] = {"series": {"id": sid, "label": w.label, "run": w.run.init_label()}, "targets": {}}
-            for t in dom.targets:
-                glon, glat, nx, ny = grids[t.key]
-                back = integrate(w, glon, glat, arrive, -BACK_HOURS)
-                fwd = integrate(w, glon, glat, release, FWD_HOURS)
-                bundles[t.key] = (back, fwd)
-                rec["grid"]["targets"][t.key] = {"nx": nx, "ny": ny, "back": bundle(back[0], back[1], -BACK_HOURS, t.box),
-                                                 "fwd": bundle(fwd[0], fwd[1], FWD_HOURS, t.box)}
+            # the grid over each whole box, once for every hour of the flight window, with the first wind
+            # source that covers all of those hours (failing that, the one of the centre paths and the hours it covers)
+            first, last = times[0] - timedelta(hours=BACK_HOURS), times[-1] + timedelta(hours=FWD_HOURS)
+            sid = next((s[0] for s in SERIES if s[0] in winds and winds[s[0]].covers(first, last)), use[0][0])
+            w = winds[sid]
+            glon = np.concatenate([grids[t.key][0] for t in dom.targets])
+            glat = np.concatenate([grids[t.key][1] for t in dom.targets])
+            cut = np.cumsum([0] + [len(grids[t.key][0]) for t in dom.targets])
+            rec["grid"] = {"series": {"id": sid, "label": w.label, "run": w.run.init_label()}, "hours": []}
+            for hour, when in zip(hours, times):
+                if not w.covers(when - timedelta(hours=BACK_HOURS), when + timedelta(hours=FWD_HOURS)):
+                    continue
+                back = integrate(w, glon, glat, when, -BACK_HOURS)
+                fwd = integrate(w, glon, glat, when, FWD_HOURS)
+                bundles, numbers = {}, {}
+                for n, t in enumerate(dom.targets):
+                    a, b = cut[n], cut[n + 1]
+                    bundles[t.key] = ((back[0][:, a:b], back[1][:, a:b]), (fwd[0][:, a:b], fwd[1][:, a:b]))
+                    numbers[t.key] = {"nx": grids[t.key][2], "ny": grids[t.key][3],
+                                      "back": bundle(back[0][:, a:b], back[1][:, a:b], -BACK_HOURS, t.box),
+                                      "fwd": bundle(fwd[0][:, a:b], fwd[1][:, a:b], FWD_HOURS, t.box)}
+                fid = f"trajgrid_d{day}_h{hour:02d}"
+                jobs.append((dom.key, w.label, bundles, when, str(out / dom.key / f"{fid}.png")))
+                clock = fmt_local(dom, when, with_day=False)
+                info["figures"].append({
+                    "id": fid, "group": "Air paths by hour", "title": f"Air paths across each whole box, {label}, {clock}",
+                    "source": f"Computed here from {w.run.init_label()} winds ({w.level_name})",
+                    "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{fid}.png"})
+                rec["grid"]["hours"].append({"h": hour, "clock": clock, "time": fmt_local(dom, when), "fig": fid, "targets": numbers})
             w.forget()
-            p = grid_figure(dom, w.label, bundles, arrive, release, out / dom.key / f"trajgrid_d{day}.png")
-            info["figures"].append({
-                "id": f"trajgrid_d{day}", "group": "Chemistry", "title": f"Air paths across each whole box, {label}",
-                "source": f"Computed here from {w.run.init_label()} winds ({w.level_name})",
-                "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{p.name}"})
+            if rec["grid"]["hours"]:
+                # the hour nearest the middle of the window stands for the day (the decks use it)
+                mid = min(range(len(rec["grid"]["hours"])), key=lambda k: abs(rec["grid"]["hours"][k]["h"] - hours[len(hours) // 2]))
+                m = rec["grid"]["hours"][mid]
+                rec["grid"].update(mid=mid, time=m["time"], targets=m["targets"])
+                info["figures"].append({
+                    "id": f"trajgrid_d{day}", "group": "Chemistry", "title": f"Air paths across each whole box, {label}",
+                    "source": f"Computed here from {w.run.init_label()} winds ({w.level_name})",
+                    "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{m['fig']}.png"})
+            else:
+                del rec["grid"]
             recs[str(day)] = rec
         block["domains"][dom.key] = {"days": recs}
         print(f"traj {dom.key}: days {', '.join(recs) or 'none'}", flush=True)
+    render_frames(jobs)
+    print(f"traj: {len(jobs)} hourly grid maps drawn", flush=True)
     brief["traj"] = block
     brief_file.write_text(json.dumps(brief, indent=1))
     return block

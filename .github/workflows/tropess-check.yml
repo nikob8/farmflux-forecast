@@ -51,7 +51,8 @@ jobs:
           DAYS: ${{ inputs.days }}
         run: |
           case "$DAY$DAYS" in (*[!0-9]*) echo "day and days must be digits"; exit 2;; esac
-          python -m farmflux.nh3check fetch --days "$DAYS" ${DAY:+--end "$DAY"}
+          # this check may wait longer for the CAMS store than a page build does, but always leaves time to print the soundings
+          python -m farmflux.nh3check fetch --days "$DAYS" ${DAY:+--end "$DAY"} --cams-wait 20
       - name: Print those days to the log
         if: ${{ inputs.days != '' && inputs.days != '1' }}
         env:

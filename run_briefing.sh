@@ -21,6 +21,9 @@ OUT="out/${CYCLE}"
 "$PY" -m farmflux.cams build "$CYCLE" "$OUT" || echo "CAMS step failed, continuing"
 # 3e. satellite check: TEMPO and TROPOMI NO2 and formaldehyde beside GEOS-CF (and CAMS when its columns are in data/satcheck)
 "$PY" -m farmflux.satcheck build "$OUT" ${AT:+--at "$AT"} || echo "satellite check failed, continuing"
+# 3f. ammonia check: the newest week of TROPESS CrIS soundings in data/tropess beside GEOS-CF and CAMS. To download them first
+#     (needs EARTHDATA_TOKEN, and ADS_API_KEY for the CAMS part): python -m farmflux.nh3check fetch
+"$PY" -m farmflux.nh3check build "$OUT" || echo "ammonia check failed, continuing"
 node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"   # 4. slides
 node deck/build_chem_deck.js "$OUT" "${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx" || echo "chemistry deck failed, continuing"
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/

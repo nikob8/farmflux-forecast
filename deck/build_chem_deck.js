@@ -136,7 +136,7 @@ const sides = {
     const body = [[headCell("Box", "left"), headCell(`Arrives, ${brief.traj.back_hours} h back`), headCell(`Leaves, ${brief.traj.fwd_hours} h on`)]];
     for (const t of dom.targets) { const r = g.targets[t.key] || {}; body.push([keyCell(t), plainCell(txt(r.back, true)), plainCell(txt(r.fwd, false))]); }
     s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Air paths across each box" });
-    s.addText(`Paths start from a grid of points across each whole box and follow the ${g.series.label}. The table gives the leading direction and the typical straight-line distance; two directions mean a wind shift across the box. Arriving air is traced back from ${td.arrive}; leaving air forward from ${td.release}. One wind level, no vertical motion or spreading. Not a HYSPLIT run.`,
+    s.addText(`Paths start from a grid of points across each whole box and follow the ${g.series.label}. The table gives the leading direction and the typical straight-line distance; two directions mean a wind shift across the box. Arriving air is traced ${brief.traj.back_hours} hours back from ${g.time || td.arrive}, and leaving air ${brief.traj.fwd_hours} hours on from the same time. One wind level, no vertical motion or spreading. Not a HYSPLIT run.`,
       { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.6, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
   },
   traj: (dom, day) => (s, pos) => {

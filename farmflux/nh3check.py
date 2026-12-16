@@ -1,6 +1,8 @@
 """Ammonia check: TROPESS CrIS columns beside GEOS-CF and CAMS at the same soundings.
 
-    python -m farmflux.nh3check fetch [--days 7] [--end 20261204]   # EARTHDATA_TOKEN; the CAMS part needs ADS_API_KEY
+    python -m farmflux.nh3check fetch [--days 7] [--end 20261204] [--cams-wait 8]
+                                                                    # EARTHDATA_TOKEN; the CAMS part needs ADS_API_KEY
+                                                                    # and is given up after --cams-wait minutes
     python -m farmflux.nh3check build out/2026121512                # the newest days that are in data/tropess
     python -m farmflux.nh3check pack                                # print soundings and CAMS columns to a log
     python -m farmflux.nh3check unpack job.log                      # read them back from a saved log
@@ -36,6 +38,7 @@ from . import fetch, tropess as T
 from .config import BRIEF_DOMAINS, UTC, Domain
 
 NDAYS = 7                       # days pooled
+CAMS_WAIT = 8                   # minutes "fetch" waits for the CAMS store before it goes on without CAMS
 SPAN = 21                       # and they must lie within this many days of the newest one
 MOL_M2 = 6.02214076e4           # mol per m2 -> 1e15 molecules per cm2
 KG_M2 = 1e3 / 17.031 * 6.02214076e23 / 1e4 / 1e15      # kg of NH3 per m2 -> 1e15 molecules per cm2
@@ -216,6 +219,26 @@ def fetch_cams(days: list[datetime]) -> Path | None:
     return T.DIR / CAMS_FILE
 
 
+def fetch_cams_within(days: list[datetime], minutes: float, command: list[str] | None = None) -> None:
+    """``fetch_cams`` in a child process that is stopped after ``minutes``.
+
+    The store keeps runs older than a few days on tape, and a request for them can sit in its queue
+    far longer than a page build should wait. Stopping the child does not cancel the request at the
+    store, so a later identical request may be answered at once from the store's own cache."""
+    import subprocess
+
+    if command is None:
+        command = [sys.executable, "-m", "farmflux.nh3check", "cams", f"{days[0]:%Y%m%d}", f"{days[-1]:%Y%m%d}"]
+    sys.stdout.flush()
+    try:
+        done = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], timeout=minutes * 60)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError(f"the store had not delivered after {minutes:g} minutes; "
+                           "it keeps working on the request, so a later run may get it at once") from None
+    if done.returncode:
+        raise RuntimeError(f"the request ended with an error (exit {done.returncode}), see the lines above")
+
+
 def cams_at(s: dict) -> tuple[np.ndarray, datetime | None]:
     """CAMS at every sounding, linear in time between the two forecast steps around it (at most
     three hours apart) and bilinear in space. NaN where the saved steps do not bracket a sounding."""
@@ -383,8 +406,9 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
 
 
 # ---------------------------------------------------------------------- main
-def fetch_all(ndays: int, end: datetime | None) -> list[datetime]:
-    """Download the newest ``ndays`` days of TROPESS files, then the CAMS columns for them."""
+def fetch_all(ndays: int, end: datetime | None, cams_wait: float = CAMS_WAIT) -> list[datetime]:
+    """Download the newest ``ndays`` days of TROPESS files, then the CAMS columns for them,
+    waiting at most ``cams_wait`` minutes for the CAMS store."""
     listed = T.list_days()
     keys = [k for k in sorted(listed) if end is None or k <= f"{end:%Y%m%d}"]
     if not keys:
@@ -405,21 +429,29 @@ def fetch_all(ndays: int, end: datetime | None) -> list[datetime]:
             print(f"nh3check: TROPESS {day:%-d %b} failed ({type(e).__name__}: {e})")
     if got:
         try:
-            fetch_cams(got)
+            from . import cams as C
+
+            if C.key():
+                fetch_cams_within(got, cams_wait)
+            else:
+                print("No ADS_API_KEY in the environment, so the ammonia check goes without CAMS.")
         except Exception as e:  # noqa: BLE001
             print(f"nh3check: CAMS download failed ({type(e).__name__}: {e}); the check goes without CAMS")
     return got
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("build", "fetch", "pack", "unpack"):
+    if not argv or argv[0] not in ("build", "fetch", "cams", "pack", "unpack"):
         print(__doc__)
         return 2
+    if argv[0] == "cams":       # the child process of "fetch": one request to the CAMS store for a range of days
+        d0, d1 = (datetime.strptime(a, "%Y%m%d").replace(tzinfo=UTC) for a in argv[1:3])
+        return 0 if fetch_cams([d0, d1]) else 1
     n = int(T._opt(argv, "--days") or NDAYS)
     e = T._opt(argv, "--end")
     end = datetime.strptime(e, "%Y%m%d").replace(tzinfo=UTC) if e else None
     if argv[0] == "fetch":
-        return 0 if fetch_all(n, end) else 1
+        return 0 if fetch_all(n, end, float(T._opt(argv, "--cams-wait") or CAMS_WAIT)) else 1
     if argv[0] == "pack":
         pack([d for d in period(n, end) if T.day_file(d)])
         return 0

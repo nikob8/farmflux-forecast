@@ -132,7 +132,7 @@ footer p { margin: 0 0 6px; max-width: 110ch; }
 </header>
 <div class="wrap">
 <main id="main"><p class="sub">Loading forecast data.</p></main>
-<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it. TEMPO data: NASA and the Smithsonian Astrophysical Observatory, from the Atmospheric Science Data Center through NASA Earthdata GIS services. TROPOMI: contains modified Copernicus Sentinel data <span class="yr"></span>.</p></footer>
+<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it. TEMPO data: NASA and the Smithsonian Astrophysical Observatory, from the Atmospheric Science Data Center through NASA Earthdata GIS services. TROPOMI: contains modified Copernicus Sentinel data <span class="yr"></span>. Ammonia from CrIS: TROPESS (NASA JPL), from NASA GES DISC.</p></footer>
 </div>
 <script>
 "use strict";
@@ -160,9 +160,9 @@ const PRODUCTS = [
   { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid" };
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
 const view = () => (["overview", "now", "maps", "chemistry", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
@@ -287,13 +287,67 @@ const bundleText = (b, back) => {
   return `${lead}; ${km}` + (b.left_map ? `; ${b.left_map === b.n ? "all" : b.left_map} leave the map, so farther than this` : "");
 };
 const TVIEW = [{ id: "grid", name: "Grid across each box" }, { id: "centre", name: "Box centre, wind sources compared" }];
+// the grid maps hour by hour: play, step or drag; `onshow(frame)` redraws what depends on the hour
+function pathPlayer(frames, start, onshow) {
+  let k = start, timer = null;
+  const f0 = fig(frames[k].fig);
+  const img = el("img", { src: f0.file, alt: f0.title });
+  const lab = el("b", { class: "ptime" }, "");
+  const range = el("input", { type: "range", min: "0", max: String(frames.length - 1), step: "1", value: String(k), "aria-label": "Hour of the flight window" });
+  const play = el("button", { class: "btn", type: "button" }, "Play");
+  const show = (i, keep) => {
+    k = (i + frames.length) % frames.length;
+    const f = fig(frames[k].fig);
+    img.src = f.file; img.alt = f.title;
+    range.value = String(k); lab.textContent = `${frames[k].clock}  (${k + 1} of ${frames.length})`;
+    if (!keep) { st.thour = frames[k].h; save(); }
+    onshow(frames[k]);
+  };
+  const stop = () => { clearTimeout(timer); timer = null; play.textContent = "Play"; };
+  const tick = () => {
+    if (!img.isConnected) return stop();
+    show(k + 1);
+    timer = setTimeout(tick, k === frames.length - 1 ? 1800 : 800);      // hold on the last hour before starting over
+  };
+  play.addEventListener("click", () => { if (timer) return stop(); play.textContent = "Pause"; frames.forEach((x) => { new Image().src = fig(x.fig).file; }); tick(); });
+  range.addEventListener("input", () => { stop(); show(Number(range.value)); });
+  show(k, true);
+  return el("div", { class: "player" },
+    el("div", { class: "row" }, play,
+      el("button", { class: "btn", type: "button", onclick: () => { stop(); show(k - 1); } }, "Earlier"),
+      el("button", { class: "btn", type: "button", onclick: () => { stop(); show(k + 1); } }, "Later"), range, lab),
+    el("figure", {}, el("div", { class: "paper" }, img), el("figcaption", {}, [f0.source, f0.note].filter(Boolean).join(" · "))));
+}
 // ---- satellite check: what TEMPO and TROPOMI saw beside what the two models had
-const SATK = [{ id: "no2", name: "NO2" }, { id: "hcho", name: "Formaldehyde" }];
+const SATK = [{ id: "no2", name: "NO2" }, { id: "hcho", name: "Formaldehyde" }, { id: "nh3", name: "Ammonia" }];
+// ammonia: a week of TROPESS soundings beside the two models at the same soundings
+function nh3Card(d, kinds, k) {
+  const nc = B.nh3check, rec = nc.domains[d.key], a = rec.all;
+  const val = (v) => el("td", { class: "v", style: v != null ? tint("col", v) : null }, v == null ? "–" : v.toFixed(1));
+  const rows = d.targets.map((t) => { const x = rec.targets[t.key] || {};
+    return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), el("td", {}, x.n == null ? "–" : String(x.n)), el("td", {}, x.n ? String(x.detected) : "–"),
+      val(x.tropess), val(x.geoscf), val(x.cams), el("td", {}, x.highest == null ? "–" : x.highest.toFixed(1))); });
+  const corr = [a.r_geoscf != null ? `${a.r_geoscf.toFixed(2)} for GEOS-CF` : null, a.r_cams != null ? `${a.r_cams.toFixed(2)} for CAMS` : null].filter(Boolean);
+  const means = [`TROPESS ${f1(a.tropess)}`, a.geoscf != null ? `GEOS-CF ${f1(a.geoscf)}` : null, a.cams != null ? `CAMS ${f1(a.cams)}` : null].filter(Boolean);
+  const nd = nc.days.length;
+  return el("section", { class: "card" },
+    el("h2", {}, `Satellite check, ammonia, ${nc.label}`),
+    el("p", { class: "sub" }, `What CrIS on NOAA-20 measured in its early-afternoon passes over the newest ${nd === 1 ? "day" : nd + " days"} in NASA's archive (TROPESS retrieval, NASA JPL), beside what the two models had at the same soundings. TROPESS files arrive days late, and the newest day here is ${nc.newest}, so this is a look back at where the ammonia was and how well the models placed it.`),
+    el("div", { class: "row" }, seg(kinds, k.id, (v) => { st.sat = v; save(); render(); }, "Gas")),
+    figure(fig("sat_nh3")),
+    el("p", { class: "sub" }, `${rec.n} daytime soundings fall in this region, from passes between ${rec.pass_utc} UTC; TROPESS detected ammonia (${nc.detect} or more) in ${a.detected} of them. Across all of them the means are ${means.join(", ")}.` + (corr.length ? ` Sounding by sounding, the correlation with TROPESS is ${corr.join(" and ")}.` : "") + (nc.cams ? "" : " CAMS is not in this build.")),
+    el("div", { class: "scroll" }, el("table", { class: "plain", style: "min-width:640px" },
+      el("thead", {}, el("tr", {}, ["Target box", "Soundings", "With ammonia detected", "TROPESS", "GEOS-CF", "CAMS", "TROPESS highest"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
+    el("p", { class: "sub" }, `Means in 10¹⁵ molecules per cm² over the soundings in each box, shown when a box has at least ${nc.min_n}; each model is read at the place and time of every sounding. TROPESS retrieves a thin sample, about one sounding every 70 km a day, so a box holds only a few a day. Where CrIS has little signal, over cold ground or thick cloud, the retrieval stays near its starting guess of about 0.25, so a low TROPESS value means nothing was detected and not a measured low. No averaging kernels are applied to the models, which matters more for ammonia than for NO2, so read this for where the ammonia is and for large differences in amount. GEOS-CF is the tropospheric column and CAMS the whole column, which for ammonia is nearly the same.`));
+}
 function satCard(d) {
   const sc = B.satcheck, rec = sc && sc.domains[d.key];
-  const kinds = rec && rec.kinds ? SATK.filter((k) => fig(`sat_${k.id}`) && rec.kinds[k.id]) : [];
+  const hasNh3 = B.nh3check && B.nh3check.domains[d.key] && fig("sat_nh3");
+  const kinds = SATK.filter((k) => (k.id === "nh3" ? hasNh3 : rec && rec.kinds && fig(`sat_${k.id}`) && rec.kinds[k.id]));
   if (!kinds.length) return null;
-  const k = kinds.find((x) => x.id === st.sat) || kinds[0], r = rec.kinds[k.id];
+  const k = kinds.find((x) => x.id === st.sat) || kinds[0];
+  if (k.id === "nh3") return nh3Card(d, kinds, k);
+  const r = rec.kinds[k.id];
   const shown = (v, cover) => v != null && cover != null && cover >= sc.min_cover;
   const num = (v) => (Math.abs(v) < 0.05 ? "0.0" : v.toFixed(1).replace("-", "−"));
   const val = (v, ok) => el("td", { class: "v", style: ok && v >= 0.05 ? tint(k.id, v) : null }, ok ? num(v) : "–");
@@ -321,7 +375,7 @@ function satCard(d) {
 }
 function chemistry() {
   const d = dom(), ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
-  if (!ch && !tj && !(B.satcheck && B.satcheck.domains[d.key])) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
+  if (!ch && !tj && !(B.satcheck && B.satcheck.domains[d.key]) && !(B.nh3check && B.nh3check.domains[d.key])) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
     el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
   const out = [], cf = B.chem && B.chem.geoscf;
   const ndays = d.days.filter((x) => ch && ch.days[x.day] && ch.days[x.day].nitrogen);
@@ -358,7 +412,7 @@ function chemistry() {
     st.cprod = p.id; st.cday = day;
     const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day], cm = B.cams && B.cams.status === "ok" && B.cams.domains[d.key];
     const row = (t, cells) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...cells.map((c) => el("td", {}, c)));
-    let head = [], rows = [], sub = "", shown = fig(`${p.id}_d${day}`);
+    let head = [], rows = [], sub = "", shown = fig(`${p.id}_d${day}`), player = null, subNode = null, bodyNode = null, hint = "";
     const views = p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`);
     if (p.id === "nitrogen" && cd.nitrogen) {
       head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
@@ -380,10 +434,22 @@ function chemistry() {
     } else if (p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`) && st.tview !== "centre") {
       shown = fig(`trajgrid_d${day}`);
       const g = td.grid, bh = B.traj.back_hours, fh = B.traj.fwd_hours;
+      const frames = (g.hours || []).filter((x) => fig(x.fig));
       head = ["Target box", "Start points", `Air arrives, ${bh} h back`, `Already over the box ${bh} h before`, `Air leaves, ${fh} h on`, `Still over the box after ${fh} h`];
-      rows = d.targets.map((t) => { const r = g.targets[t.key]; return !r ? row(t, ["–", "–", "–", "–", "–"]) :
+      const gridRows = (targets) => d.targets.map((t) => { const r = targets[t.key]; return !r ? row(t, ["–", "–", "–", "–", "–"]) :
         row(t, [`${r.back.n} (${r.nx} by ${r.ny})`, bundleText(r.back, true), `${r.back.inside} of ${r.back.n}`, bundleText(r.fwd, false), `${r.fwd.inside} of ${r.fwd.n}`]); });
-      sub = `Paths start from a grid of points about 60 km apart across each whole box and follow the ${g.series.label}. Arriving paths run ${bh} hours back from ${td.arrive}; leaving paths run ${fh} hours on from ${td.release}. A number after a direction is how many paths have their far end that way, so two directions in one box mean a wind shift across it. Air that was already over the box ${bh} hours before, or is still over it after ${fh} hours, is slow air in which the box's own emissions can build up. Distances are straight lines from each start point. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
+      const gridSub = (time) => `Paths start from a grid of points about 60 km apart across each whole box and follow the ${g.series.label}. Arriving paths run ${bh} hours back from ${time}, and leaving paths run ${fh} hours on from the same time. A number after a direction is how many paths have their far end that way, so two directions in one box mean a wind shift across it. Air that was already over the box ${bh} hours before, or is still over it after ${fh} hours, is slow air in which the box's own emissions can build up. Distances are straight lines from each start point. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
+      if (frames.length > 1) {
+        const start = Math.max(0, frames.findIndex((x) => x.h === (st.thour != null ? st.thour : g.hours[g.mid].h)));
+        subNode = el("p", { class: "sub" }, "");
+        bodyNode = el("tbody", {});
+        player = pathPlayer(frames, start, (fr) => { subNode.textContent = gridSub(fr.time); bodyNode.replaceChildren(...gridRows(fr.targets)); });
+        hint = `One map for every hour from ${frames[0].clock} to ${frames[frames.length - 1].clock}. Press Play or drag the slider to watch the paths change through the flight window.`;
+        rows = [true];
+      } else {
+        rows = gridRows(g.targets);
+        sub = gridSub(g.time || td.arrive);
+      }
     } else if (p.id === "traj" && td) {
       const first = td.series[0], rest = td.series.slice(1);
       head = ["Target box", `Air arrives (${first.label})`, `Air leaves (${first.label})`, ...rest.map((x) => x.label)];
@@ -397,9 +463,10 @@ function chemistry() {
       views ? el("div", { class: "row" }, seg(TVIEW, st.tview === "centre" ? "centre" : "grid", (v) => { st.tview = v; save(); render(); }, "Start points")) : null,
       el("div", { class: "row" }, seg(d.days.map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !has(x.day) })), day, (v) => { st.cday = v; save(); render(); }, "Day"),
         el("span", { class: "sub" }, "Left and right arrow keys change the day.")),
-      figure(shown),
-      sub ? el("p", { class: "sub" }, sub) : null,
-      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain", style: head.length >= 6 ? "min-width:760px" : null }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null));
+      hint ? el("p", { class: "sub" }, hint) : null,
+      player || figure(shown),
+      subNode || (sub ? el("p", { class: "sub" }, sub) : null),
+      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain", style: head.length >= 6 ? "min-width:760px" : null }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), bodyNode || el("tbody", {}, rows))) : null));
   }
   const sat = satCard(d);
   if (sat) out.push(sat);
@@ -408,7 +475,7 @@ function chemistry() {
       [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
        ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds: from a grid of points across each whole box with one wind source, and from the box centre with every wind source side by side. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
-       ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday."],
+       ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday. Ammonia is the TROPESS retrieval from CrIS on NOAA-20 (NASA JPL, forward stream, summary product), downloaded from NASA GES DISC with an Earthdata login; those files arrive several days late, so the ammonia check pools the newest week there is."],
        ["ECMWF CAMS", B.cams && B.cams.status === "ok"
          ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`
          : "Not in this build. CAMS needs the project's Atmosphere Data Store key, which only the GitHub build holds."]]

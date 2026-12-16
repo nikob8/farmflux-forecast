@@ -32,9 +32,13 @@ def build_site(out: Path, site: Path) -> Path:
         shutil.rmtree(site)
     (site / "img").mkdir(parents=True)
 
+    done: set[str] = set()
+
     def take(rel: str) -> str:
         new = "img/" + rel.replace("/", "_").rsplit(".", 1)[0] + ".webp"
-        _convert(out / rel, site / new)
+        if new not in done:                      # two figure entries may share one picture
+            _convert(out / rel, site / new)
+            done.add(new)
         return new
 
     for dom in brief["domains"].values():
