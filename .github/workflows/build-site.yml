@@ -44,7 +44,40 @@ jobs:
           CYCLE="${CYCLE:-$(date -u -d '17 hours ago' +%Y%m%d)12}"
           case "$CYCLE" in (*[!0-9]*) echo "cycle must be digits"; exit 2;; esac
           echo "CYCLE=$CYCLE" >> "$GITHUB_ENV"
-      # The only step that sees the ADS key. Without the secret it prints a note and CAMS is left out.
+      # ECMWF's store lets only a few requests of one account wait at a time and refuses new ones beyond that.
+      # So the build asks for as little as it can: what it downloaded is kept between builds, and the ammonia
+      # check, whose older days can take the store hours, runs first and never leaves more than one request waiting.
+      #
+      # The CAMS ammonia columns for the ammonia check, and the note of a request that is still waiting at the store.
+      # Both files hold published CAMS data and a request id only.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            data/tropess/cams_nh3.npz
+            data/tropess/cams_nh3_requests.json
+          key: nh3cams-v2-${{ github.run_id }}
+          restore-keys: nh3cams-v2-
+      # The only step that sees the Earthdata token. It downloads the newest week of TROPESS ammonia soundings
+      # and brings the kept CAMS ammonia columns up to date. Without the secrets it prints a note and the check is left out.
+      # When the store has not delivered after 8 minutes, the request stays in its queue and the next build collects it.
+      - name: Download TROPESS ammonia
+        env:
+          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+        run: |
+          timeout 180 python -m farmflux.cams queue || echo "could not read the queue, continuing"
+          python -m farmflux.nh3check fetch || echo "TROPESS download failed, continuing without the ammonia check"
+      # The CAMS run of the cycle and the CAMS fields of the satellite check are the same for every build of a day.
+      - name: Date for the kept CAMS files
+        run: echo "TODAY=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            data/cams
+            data/satcheck/*/cams_columns.npz
+          key: camsday-v1-${{ env.TODAY }}-${{ github.run_id }}
+          restore-keys: camsday-v1-${{ env.TODAY }}-
+      # Sees the ADS key. Without the secret it prints a note and CAMS is left out.
       - name: Download CAMS
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
@@ -65,23 +98,6 @@ jobs:
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
         run: python -m farmflux.camsemis fetch-cycle "$CYCLE" || echo "CAMS emission inventory failed, continuing"
-      # The only step that sees the Earthdata token. It downloads the newest week of TROPESS ammonia soundings
-      # and the CAMS ammonia columns for those days. Without the secrets it prints a note and the check is left out.
-      # The CAMS store can be slow for days this old: after 8 minutes the build goes on with the days kept from an
-      # earlier build, or without CAMS in this check when there are none.
-      # The CAMS ammonia columns for the ammonia check are kept between builds. Every build of a day asks for the same
-      # week, so a build that finds all its days in the kept file sends no request, and a slow day at the store
-      # cannot take the CAMS panel away. The file holds published CAMS data only.
-      - uses: actions/cache@v4
-        with:
-          path: data/tropess/cams_nh3.npz
-          key: nh3cams-v1-${{ github.run_id }}
-          restore-keys: nh3cams-v1-
-      - name: Download TROPESS ammonia
-        env:
-          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
-          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
-        run: python -m farmflux.nh3check fetch || echo "TROPESS download failed, continuing without the ammonia check"
       - name: Build the briefing
         run: ./run_briefing.sh "$CYCLE"
       - name: Add the decks to the site

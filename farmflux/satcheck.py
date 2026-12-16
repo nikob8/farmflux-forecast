@@ -819,7 +819,10 @@ def main(argv: list[str]) -> int:
     if argv[0] == "build":
         build(Path(argv[1]), day, now)
     elif argv[0] == "fetch-cams":
-        fetch_cams(day)
+        if (SAT_DIR / f"{day:%Y%m%d}" / CAMS_FILE).exists():
+            print(f"satcheck: the CAMS columns for {day:%-d %b} are already on disk, so nothing is asked of the store")
+        else:
+            fetch_cams(day)
     elif argv[0] == "pack-cams":
         pack_cams(day)
     else:

@@ -53,6 +53,8 @@ KG_M2 = 1e3 / 17.031 * 6.02214076e23 / 1e4 / 1e15      # kg of NH3 per m2 -> 1e1
 TAI93 = datetime(1993, 1, 1, tzinfo=UTC).timestamp() - 10.0   # TAI ran 27 s ahead of UTC in 1993 and 37 s now
 CAMS_LEADS = ["15", "18", "21", "24"]                  # hours after 00 UTC that bracket the afternoon pass
 CAMS_FILE = "cams_nh3.npz"
+REQ_FILE = "cams_nh3_requests.json"   # the request this check has waiting at the store, if any
+AHEAD_MAX = 10                        # at most this many recent days are fetched ahead of the soundings
 CAMS_MARK = "FARMFLUX-NH3-CAMS"
 DETECT = 1.0                    # the lowest step of the colour scale; under it a sounding is drawn as "nothing detected"
 MIN_N = 3                       # a box mean needs at least this many soundings
@@ -226,33 +228,240 @@ def cams_file_to_columns(path: Path) -> dict:
     return {"lat": lat[jo], "lon": lon[io_], "times": times[to], "nh3": (a[to][:, jo][:, :, io_] * KG_M2).astype("f4")}
 
 
-def fetch_cams(days: list[datetime]) -> Path | None:
-    """Download the CAMS ammonia column for the afternoon of every day from that day's 00 UTC run."""
+def _norm(v) -> tuple:
+    """A request value as a sorted tuple of strings, however the store writes it back."""
+    if v is None:
+        return ()
+    if isinstance(v, (str, int, float)):
+        v = [v]
+    return tuple(sorted(str(x) for x in v))
+
+
+def is_ours(request: dict) -> bool:
+    """True for a request that only this check makes: the ammonia column alone, from 00 UTC runs,
+    at the four afternoon steps."""
+    return (_norm(request.get("variable")) == ("total_column_ammonia",)
+            and _norm(request.get("leadtime_hour")) == _norm(CAMS_LEADS)
+            and _norm(request.get("time")) == ("00:00",))
+
+
+def request_days(request: dict) -> list[datetime]:
+    """The days a request covers, from its "date" value ("2026-12-04/2026-12-10"). [] when unreadable."""
+    v = _norm(request.get("date"))
+    if len(v) != 1:
+        return []
+    first, _, last = v[0].partition("/")
+    try:
+        d0 = datetime.strptime(first.strip(), "%Y-%m-%d").replace(tzinfo=UTC)
+        d1 = datetime.strptime((last or first).strip(), "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        return []
+    return _run_of_days(d0, d1) if d0 <= d1 and (d1 - d0).days < 90 else []
+
+
+def _run_of_days(first: datetime, last: datetime) -> list[datetime]:
+    return [first + timedelta(days=k) for k in range((last - first).days + 1)]
+
+
+def cams_request(first: datetime, last: datetime) -> dict:
     from . import cams as C
 
-    if not C.key():
-        print("No ADS_API_KEY in the environment, so the ammonia check goes without CAMS.")
-        return None
-    request = {"date": [f"{days[0]:%Y-%m-%d}/{days[-1]:%Y-%m-%d}"], "time": ["00:00"], "leadtime_hour": CAMS_LEADS,
-               "type": ["forecast"], "variable": ["total_column_ammonia"], "data_format": "netcdf_zip", "area": C.AREA}
+    return {"date": [f"{first:%Y-%m-%d}/{last:%Y-%m-%d}"], "time": ["00:00"], "leadtime_hour": CAMS_LEADS,
+            "type": ["forecast"], "variable": ["total_column_ammonia"], "data_format": "netcdf_zip", "area": C.AREA}
+
+
+def _notes(path: Path | None = None) -> dict:
+    """Requests this check has waiting at the store: {id: {"first": "20261204", "last": "20261210"}}."""
+    path = path or T.DIR / REQ_FILE
+    try:
+        d = json.loads(path.read_text())
+        return {str(k): v for k, v in d.items() if isinstance(v, dict) and "first" in v and "last" in v}
+    except Exception:  # noqa: BLE001  (no file, or a damaged one, is no notes)
+        return {}
+
+
+def _write_notes(notes: dict, path: Path | None = None) -> None:
+    path = path or T.DIR / REQ_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(notes, indent=1))
+
+
+def _note_days(note: dict) -> list[datetime]:
+    try:
+        d0, d1 = (datetime.strptime(note[k], "%Y%m%d").replace(tzinfo=UTC) for k in ("first", "last"))
+    except Exception:  # noqa: BLE001
+        return []
+    return _run_of_days(d0, d1) if d0 <= d1 else []
+
+
+def merge_cams(parts: list[dict], keep_from: datetime | None = None, path: Path | None = None) -> Path:
+    """Add downloaded columns to the kept file. Where a time is in both, the new values win.
+    Times before ``keep_from`` are dropped, so the file stays small."""
+    path = path or T.DIR / CAMS_FILE
+    lat, lon = parts[-1]["lat"], parts[-1]["lon"]
+    if path.exists():
+        try:
+            old = dict(np.load(path))
+            if old["lat"].shape == lat.shape and old["lon"].shape == lon.shape \
+                    and np.allclose(old["lat"], lat) and np.allclose(old["lon"], lon):
+                parts = [old] + parts
+            else:
+                print("nh3check: the kept CAMS file is on another grid, so it is replaced")
+        except Exception:  # noqa: BLE001  (a damaged file is replaced)
+            pass
+    parts = [p for p in parts if p["nh3"].shape[1:] == (len(lat), len(lon))]
+    times = np.round(np.concatenate([np.asarray(p["times"], "f8") for p in parts]))
+    nh3 = np.concatenate([p["nh3"] for p in parts])
+    _, back = np.unique(times[::-1], return_index=True)      # the last one of every time, in time order
+    pick = len(times) - 1 - back
+    times, nh3 = times[pick], nh3[pick]
+    if keep_from is not None:
+        m = times >= keep_from.timestamp()
+        times, nh3 = times[m], nh3[m]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, lat=lat, lon=lon, times=times, nh3=nh3.astype("f4"))
+    return path
+
+
+def _download(remote) -> list[dict]:
+    """The finished request as a list of {"lat", "lon", "times", "nh3"}."""
     T.DIR.mkdir(parents=True, exist_ok=True)
     target = T.DIR / "cams_nh3.zip"
-    print(f"Requesting CAMS ammonia columns for {days[0]:%-d %b} to {days[-1]:%-d %b}")
-    C._client().retrieve(C.DATASET, request, str(target))
+    remote.download(str(target))
     parts = []
     with zipfile.ZipFile(target) as z:
         for name in z.namelist():
             p = T.DIR / f"cams_nh3_{Path(name).name}"
             p.write_bytes(z.read(name))
-            parts.append(cams_file_to_columns(p))
-            p.unlink()
+            try:
+                parts.append(cams_file_to_columns(p))
+            finally:
+                p.unlink()
     target.unlink()
     d = parts[0]
-    print(f"CAMS ammonia: {len(d['times'])} fields, {len(d['lat'])} x {len(d['lon'])} points, "
-          f"{datetime.fromtimestamp(d['times'][0], UTC):%-d %b %HZ} to {datetime.fromtimestamp(d['times'][-1], UTC):%-d %b %HZ}, "
+    print(f"CAMS ammonia: {sum(len(q['times']) for q in parts)} fields, {len(d['lat'])} x {len(d['lon'])} points, "
+          f"{datetime.fromtimestamp(d['times'][0], UTC):%-d %b %HZ} to {datetime.fromtimestamp(parts[-1]['times'][-1], UTC):%-d %b %HZ}, "
           f"median {np.nanmedian(d['nh3']):.2f}, highest {np.nanmax(d['nh3']):.1f} x 1e15 molecules per cm2")
-    np.savez_compressed(T.DIR / CAMS_FILE, **d)
-    return T.DIR / CAMS_FILE
+    return parts
+
+
+def collect_cams(check_days: list[datetime], minutes: float, today: datetime | None = None, a=None,
+                 sleep=time.sleep, clock=time.monotonic) -> list[datetime]:
+    """Bring the kept CAMS file up to date and return the check days it holds.
+
+    The store keeps recent runs at hand and older ones on tape, where a request can wait for hours.
+    It also refuses every new request of an account while too many of its requests wait. So this
+    asks early, asks little and leaves nothing behind without a note:
+
+    * a day that is in the kept file is never asked for again;
+    * the days after the newest TROPESS day, up to yesterday, are fetched now, while they are quick,
+      so they are on disk when their soundings arrive days later;
+    * at most one request of this check waits at the store. Its id is written to a small file that
+      is kept with the data, and a later run collects it. Any other waiting request of this check,
+      such as one a stopped run left, is cancelled. Requests of other kinds are never touched.
+    """
+    from . import cams as C
+
+    today = (today or datetime.now(UTC)).replace(hour=0, minute=0, second=0, microsecond=0)
+    check_days = sorted(check_days)
+    newest = check_days[-1]
+    ahead = [d for d in (newest + timedelta(days=k) for k in range(1, AHEAD_MAX + 1)) if d < today]
+    wanted = check_days + ahead
+    keep_from = check_days[0] - timedelta(days=2)
+    a = a or C.api()
+    end = clock() + minutes * 60
+    span = lambda days: f"{days[0]:%-d %b} to {days[-1]:%-d %b}" if days else "no days"
+
+    def missing() -> list[datetime]:
+        have = set(cams_on_disk(wanted))
+        return [d for d in wanted if d not in have]
+
+    notes = _notes()
+    waiting: dict[str, list[datetime]] = {}
+    for rid, note in list(notes.items()):               # what an earlier run left at the store on purpose
+        try:
+            remote = a.get_remote(rid)
+            status = remote.status
+        except Exception as e:  # noqa: BLE001
+            print(f"nh3check: the request an earlier run left ({rid[:8]}) can no longer be read ({type(e).__name__})")
+            notes.pop(rid)
+            continue
+        if status == "successful":
+            try:
+                merge_cams(_download(remote), keep_from)
+                print(f"nh3check: collected the CAMS request an earlier run left waiting ({span(_note_days(note))})")
+            except Exception as e:  # noqa: BLE001
+                print(f"nh3check: the finished request {rid[:8]} could not be downloaded ({type(e).__name__}: {e})")
+            notes.pop(rid)
+        elif status in ("accepted", "running"):
+            waiting[rid] = _note_days(note)
+        else:
+            print(f"nh3check: the store ended request {rid[:8]} as {status}")
+            notes.pop(rid)
+    try:
+        listed = C.waiting(a)                           # and what a stopped run may have left without a note
+    except Exception as e:  # noqa: BLE001
+        print(f"nh3check: the store's list of waiting requests could not be read ({type(e).__name__}), going by the notes")
+        listed = []
+    for j in listed:
+        if j["id"] not in waiting and is_ours(j["request"]):
+            waiting[j["id"]] = request_days(j["request"])
+    miss = set(missing())
+    use = max(waiting, key=lambda r: len(miss & set(waiting[r])), default=None)
+    if use is not None and not miss & set(waiting[use]):
+        use = None
+    drop = [r for r in waiting if r != use]
+    if drop:
+        a.delete(*drop)
+        print(f"nh3check: cancelled {len(drop)} waiting CAMS request(s) of this check that are not needed")
+        for r in drop:
+            notes.pop(r, None)
+    _write_notes(notes)
+
+    for _ in range(3):
+        miss = missing()
+        if use is None:
+            if not miss or clock() >= end:
+                break
+            days = _run_of_days(miss[0], miss[-1])
+            print(f"Requesting CAMS ammonia columns for {span(days)}", flush=True)
+            remote = a.submit(C.DATASET, cams_request(days[0], days[-1]))
+            use = remote.request_id
+        else:
+            days = waiting[use]
+            print(f"nh3check: a CAMS request for {span(days)} is already waiting at the store, so no new one is sent", flush=True)
+            remote = a.get_remote(use)
+        notes[use] = {"first": f"{days[0]:%Y%m%d}", "last": f"{days[-1]:%Y%m%d}"}
+        _write_notes(notes)                             # before the wait, so a stopped run still leaves the note
+        pause, ready = 2.0, False
+        try:
+            while True:
+                if remote.results_ready:                # raises when the store failed or refused the request
+                    ready = True
+                    break
+                left = end - clock()
+                if left <= 0:
+                    break
+                sleep(min(pause, left))
+                pause = min(pause * 1.5, 30.0)
+        except Exception as e:  # noqa: BLE001
+            notes.pop(use, None)
+            _write_notes(notes)
+            text = " ".join(str(e).split())
+            print(f"nh3check: the store did not take the request ({type(e).__name__}: {text[:300]})")
+            if "queued requests" in text:
+                print("nh3check: too many requests of this account are waiting at the store. "
+                      "`python -m farmflux.cams queue` lists them.")
+            break
+        if not ready:
+            print(f"nh3check: the store had not delivered after {minutes:g} minutes. The request stays in its "
+                  "queue, and the next run collects it instead of asking again.")
+            break
+        merge_cams(_download(remote), keep_from)
+        notes.pop(use, None)
+        _write_notes(notes)
+        use = None
+    return cams_on_disk(check_days)
 
 
 def cams_on_disk(days: list[datetime], path: Path | None = None) -> list[datetime]:
@@ -272,22 +481,22 @@ def cams_on_disk(days: list[datetime], path: Path | None = None) -> list[datetim
             if all(int((d + timedelta(hours=int(h))).timestamp()) in have for h in CAMS_LEADS)]
 
 
-def fetch_cams_within(days: list[datetime], minutes: float, command: list[str] | None = None) -> None:
-    """``fetch_cams`` in a child process that is stopped after ``minutes``.
+def fetch_cams_within(days: list[datetime], minutes: float, command: list[str] | None = None, grace: float = 4.0) -> None:
+    """``collect_cams`` in a child process, which is stopped ``grace`` minutes after its own limit.
 
-    The store keeps runs older than a few days on tape, and a request for them can sit in its queue
-    far longer than a page build should wait. Stopping the child does not cancel the request at the
-    store, so a later identical request may be answered at once from the store's own cache."""
+    ``collect_cams`` keeps to ``minutes`` by itself. The hard stop is for a store that does not answer
+    at all, where the client would otherwise keep retrying for hours. The note of a waiting request is
+    written before the wait, so a stopped child leaves nothing unknown behind."""
     import subprocess
 
     if command is None:
-        command = [sys.executable, "-m", "farmflux.nh3check", "cams", f"{days[0]:%Y%m%d}", f"{days[-1]:%Y%m%d}"]
+        command = [sys.executable, "-m", "farmflux.nh3check", "cams", f"{days[0]:%Y%m%d}", f"{days[-1]:%Y%m%d}",
+                   "--wait", f"{minutes:g}"]
     sys.stdout.flush()
     try:
-        done = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], timeout=minutes * 60)
+        done = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], timeout=(minutes + grace) * 60)
     except subprocess.TimeoutExpired:
-        raise TimeoutError(f"the store had not delivered after {minutes:g} minutes; "
-                           "it keeps working on the request, so a later run may get it at once") from None
+        raise TimeoutError(f"the store did not answer within {minutes + grace:g} minutes") from None
     if done.returncode:
         raise RuntimeError(f"the request ended with an error (exit {done.returncode}), see the lines above")
 
@@ -563,18 +772,15 @@ def fetch_all(ndays: int, end: datetime | None, cams_wait: float = CAMS_WAIT) ->
         try:
             from . import cams as C
 
-            kept = cams_on_disk(got)
-            if len(kept) == len(got):
-                print(f"nh3check: CAMS ammonia for all {len(got)} days is already on disk, so no new request")
-            elif C.key():
+            if C.key():
                 fetch_cams_within(got, cams_wait)
             else:
                 print("No ADS_API_KEY in the environment, so the ammonia check goes without CAMS.")
         except Exception as e:  # noqa: BLE001
-            kept = cams_on_disk(got)
-            print(f"nh3check: CAMS download failed ({type(e).__name__}: {e}); "
-                  + (f"the check uses the {len(kept)} of {len(got)} days kept from an earlier build" if kept
-                     else "the check goes without CAMS"))
+            print(f"nh3check: CAMS step failed ({type(e).__name__}: {e})")
+        kept = cams_on_disk(got)
+        print(f"nh3check: CAMS ammonia is on disk for {len(kept)} of {len(got)} days"
+              + ("" if kept else ", so the check goes without CAMS"))
     return got
 
 
@@ -582,9 +788,10 @@ def main(argv: list[str]) -> int:
     if not argv or argv[0] not in ("build", "fetch", "cams", "pack", "unpack"):
         print(__doc__)
         return 2
-    if argv[0] == "cams":       # the child process of "fetch": one request to the CAMS store for a range of days
+    if argv[0] == "cams":       # the child process of "fetch": bring the kept CAMS file up to date for a range of days
         d0, d1 = (datetime.strptime(a, "%Y%m%d").replace(tzinfo=UTC) for a in argv[1:3])
-        return 0 if fetch_cams([d0, d1]) else 1
+        collect_cams(_run_of_days(d0, d1), float(T._opt(argv, "--wait") or CAMS_WAIT))
+        return 0
     n = int(T._opt(argv, "--days") or NDAYS)
     e = T._opt(argv, "--end")
     end = datetime.strptime(e, "%Y%m%d").replace(tzinfo=UTC) if e else None

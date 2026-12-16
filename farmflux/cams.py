@@ -5,6 +5,7 @@ ADS_API_KEY and never prints it. Without the key every command here stops with a
 short message and exit status 0, so a build without CAMS still works.
 
     python -m farmflux.cams check                          # what the store offers, no download
+    python -m farmflux.cams queue                          # this account's requests still waiting at the store
     python -m farmflux.cams fetch 20261214 00 data/cams    # lower-48 subset for one run
     python -m farmflux.cams fetch-cycle 2026121412         # the run a briefing from that cycle uses
     python -m farmflux.cams build 2026121412 out/2026121412   # maps beside GEOS-CF, into brief.json
@@ -142,6 +143,46 @@ def _client():
     import cdsapi
 
     return cdsapi.Client(url=URL, key=key())
+
+
+def api():
+    """The store's newer client, which can list, pick up and cancel requests (``_client()`` wraps it)."""
+    return _client().client
+
+
+def waiting(a=None) -> list[dict]:
+    """This account's requests for the CAMS forecasts that the store has not finished, oldest first:
+    [{"id", "status", "created", "request"}].
+
+    The store lets only a few requests wait at once and refuses new ones beyond that, so a request
+    must never be left waiting without a note of it (see ``nh3check.collect_cams``)."""
+    a = a or api()
+    out = []
+    for rid in a.get_jobs(limit=100, sortby="created", status=["accepted", "running"]).request_ids:
+        try:
+            j = a.get_remote(rid).json
+        except Exception as e:  # noqa: BLE001
+            print(f"cams: request {rid[:8]} could not be read ({type(e).__name__})")
+            continue
+        if str(j.get("processID")) != DATASET:
+            continue
+        out.append({"id": rid, "status": str(j.get("status")), "created": str(j.get("created", "")),
+                    "request": dict(((j.get("metadata") or {}).get("request") or {}).get("ids") or {})})
+    return out
+
+
+def show_queue() -> int:
+    """Print what this account has waiting at the store. Changes nothing."""
+    if not key():
+        print("No ADS_API_KEY in the environment, so the queue cannot be read.")
+        return 0
+    jobs = waiting()
+    print(f"cams: {len(jobs)} request(s) of this account are waiting at the store for {DATASET}")
+    for j in jobs:
+        r = j["request"]
+        print(f"   {j['id']}  {j['status']:9s} since {j['created']}  dates {r.get('date')}  "
+              f"variables {r.get('variable')}  steps {r.get('leadtime_hour')}")
+    return 0
 
 
 def _known(names: list[str]) -> list[str]:
@@ -594,22 +635,25 @@ def _cycle(text: str) -> datetime:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("check", "fetch", "fetch-cycle", "build", "pack", "unpack"):
+    if not argv or argv[0] not in ("check", "queue", "fetch", "fetch-cycle", "build", "pack", "unpack"):
         print(__doc__)
         return 2
     if argv[0] == "check":
         return check()
+    if argv[0] == "queue":
+        return show_queue()
     if argv[0] == "build":
         build(_cycle(argv[1]), Path(argv[2]))
         return 0
     if argv[0] == "fetch-cycle":
         run = run_for(_cycle(argv[1]))
-        if load(run) is None or load(run).get("packed"):
+        # the list of files is written last, so it is there only after a complete download
+        if (CAMS_DIR / f"{run:%Y%m%d%H}" / "manifest.json").exists():
+            print(f"The {run:%HZ %-d %b} CAMS run is already on disk, so nothing is asked of the store.")
+        else:
             files = fetch(f"{run:%Y%m%d}", f"{run:%H}", CAMS_DIR)
             if files:
                 summarize(files)
-        else:
-            print(f"The {run:%HZ %-d %b} CAMS run is already on disk.")
         return 0
     if argv[0] == "pack":
         p = pack(_cycle(argv[1]))

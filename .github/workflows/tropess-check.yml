@@ -18,7 +18,7 @@ permissions:
 jobs:
   tropess:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -42,6 +42,16 @@ jobs:
       - name: Print that day's soundings to the log
         if: ${{ inputs.days == '' || inputs.days == '1' }}
         run: python -m farmflux.tropess pack
+      # The same kept files as the page build uses, so what this check downloads, and the note of a request
+      # it leaves waiting at the store, are there for the next page build.
+      - uses: actions/cache@v4
+        if: ${{ inputs.days != '' && inputs.days != '1' }}
+        with:
+          path: |
+            data/tropess/cams_nh3.npz
+            data/tropess/cams_nh3_requests.json
+          key: nh3cams-v2-${{ github.run_id }}
+          restore-keys: nh3cams-v2-
       - name: Download several days, with the CAMS columns for them
         if: ${{ inputs.days != '' && inputs.days != '1' }}
         env:
@@ -51,8 +61,10 @@ jobs:
           DAYS: ${{ inputs.days }}
         run: |
           case "$DAY$DAYS" in (*[!0-9]*) echo "day and days must be digits"; exit 2;; esac
+          timeout 180 python -m farmflux.cams queue || echo "could not read the queue, continuing"
           # this check may wait longer for the CAMS store than a page build does, but always leaves time to print the soundings
-          python -m farmflux.nh3check fetch --days "$DAYS" ${DAY:+--end "$DAY"} --cams-wait 20
+          python -m farmflux.nh3check fetch --days "$DAYS" ${DAY:+--end "$DAY"} --cams-wait 15
+          timeout 180 python -m farmflux.cams queue || echo "could not read the queue, continuing"
       - name: Print those days to the log
         if: ${{ inputs.days != '' && inputs.days != '1' }}
         env:
