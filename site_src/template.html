@@ -125,7 +125,7 @@ footer p { margin: 0 0 6px; max-width: 110ch; }
       <span class="draft">Automated draft · prototype</span>
     </div>
     <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#chemistry">Chemistry</a><a href="#targets">Targets</a>
+      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#chemistry">Chemistry</a><a href="#trajectories">Trajectories</a><a href="#targets">Targets</a>
       <a href="#outlook">Days 4 to 6</a><a href="#links">Links</a><a href="#method">Method</a>
     </nav>
   </div>
@@ -160,12 +160,12 @@ const PRODUCTS = [
   { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null };
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field" };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour, tday: st.tday, nh3view: st.nh3view })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
-const view = () => (["overview", "now", "maps", "chemistry", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+const view = () => (["overview", "now", "maps", "chemistry", "trajectories", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 
 function figure(f, alt) {
   if (!f) return el("p", { class: "sub" }, "This product is not available for this run.");
@@ -325,6 +325,7 @@ function pathPlayer(frames, start, onshow) {
 // ---- satellite check: what TEMPO and TROPOMI saw beside what the two models had
 const SATK = [{ id: "no2", name: "NO2" }, { id: "hcho", name: "Formaldehyde" }, { id: "nh3", name: "Ammonia" }];
 // ammonia: a week of TROPESS soundings beside the two models at the same soundings
+const NH3V = [{ id: "field", name: "Smoothed maps" }, { id: "dots", name: "Each sounding" }];
 function nh3Card(d, kinds, k) {
   const nc = B.nh3check, rec = nc.domains[d.key], a = rec.all;
   const val = (v) => el("td", { class: "v", style: v != null ? tint("col", v) : null }, v == null ? "–" : v.toFixed(1));
@@ -334,11 +335,14 @@ function nh3Card(d, kinds, k) {
   const corr = [a.r_geoscf != null ? `${a.r_geoscf.toFixed(2).replace("-", "−")} for GEOS-CF` : null, a.r_cams != null ? `${a.r_cams.toFixed(2).replace("-", "−")} for CAMS` : null].filter(Boolean);
   const means = [`TROPESS ${f1(a.tropess)}`, a.geoscf != null ? `GEOS-CF ${f1(a.geoscf)}` : null, a.cams != null ? `CAMS ${f1(a.cams)}` : null].filter(Boolean);
   const nd = nc.days.length;
+  const hasDots = !!fig("sat_nh3_dots"), nv = hasDots && st.nh3view === "dots" ? "dots" : "field";
   return el("section", { class: "card" },
     el("h2", {}, `Satellite check, ammonia, ${nc.label}`),
     el("p", { class: "sub" }, `What CrIS on NOAA-20 measured in its early-afternoon passes over the newest ${nd === 1 ? "day" : nd + " days"} in NASA's archive (TROPESS retrieval, NASA JPL), beside what the two models had at the same soundings. TROPESS files arrive days late, and the newest day here is ${nc.newest}, so this is a look back at where the ammonia was and how well the models placed it.`),
     el("div", { class: "row" }, seg(kinds, k.id, (v) => { st.sat = v; save(); render(); }, "Gas")),
-    figure(fig("sat_nh3")),
+    hasDots ? el("div", { class: "row" }, seg(NH3V, nv, (v) => { st.nh3view = v; save(); render(); }, "Map style")) : null,
+    figure(fig(nv === "dots" ? "sat_nh3_dots" : "sat_nh3")),
+    nc.smooth_km && nv === "field" ? el("p", { class: "sub" }, `Each map is the average of the values at the soundings, weighted by distance with a Gaussian ${nc.smooth_km} km wide. The two models are read at the same soundings and smoothed the same way, so the three maps can be compared directly. Dots on the TROPESS map mark where it detected ammonia in fewer than 1 in ${Math.round(1 / (nc.few || 0.25))} soundings: there a low value means little signal, not little ammonia.`) : null,
     el("p", { class: "sub" }, `${rec.n.toLocaleString("en-US")} daytime soundings fall in this region, taken from ${rec.pass_utc} UTC; TROPESS detected ammonia (${nc.detect} or more) in ${a.detected.toLocaleString("en-US")} of them. Across all of them the means are ${means.join(", ")}.` + (corr.length ? ` Sounding by sounding, the correlation with TROPESS is ${corr.join(" and ")}.` : "") + (nc.cams ? "" : " CAMS is not in this build.")),
     el("div", { class: "scroll" }, el("table", { class: "plain", style: "min-width:640px" },
       el("thead", {}, el("tr", {}, ["Target box", "Soundings", "With ammonia detected", "TROPESS", "GEOS-CF", "CAMS", "TROPESS highest"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
@@ -377,43 +381,16 @@ function satCard(d) {
       el("thead", {}, el("tr", {}, ["Target box", "TEMPO", "Box seen", "TROPOMI", "Box seen", "GEOS-CF", "CAMS"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
     el("p", { class: "sub" }, `Box means in 10¹⁵ molecules per cm². A satellite mean is shown when the satellite measured at least ${r0(sc.min_cover)}% of the box; the model means cover the whole box, so compare with care where a box is partly cloudy. ${how} The satellite columns are used as delivered and no averaging kernels are applied to the models, so differences of a few tens of percent are within what this simple check can resolve. Negative satellite values are noise or bias, most common at low sun and over snow, and are kept so the means are not skewed. TEMPO's near-real-time data are provisional.`));
 }
-function chemistry() {
-  const d = dom(), ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
-  if (!ch && !tj && !(B.satcheck && B.satcheck.domains[d.key]) && !(B.nh3check && B.nh3check.domains[d.key])) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
-    el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
-  const out = [], cf = B.chem && B.chem.geoscf;
-  const ndays = d.days.filter((x) => ch && ch.days[x.day] && ch.days[x.day].nitrogen);
-  if (ndays.length) {
-    const h1 = el("tr", {}, el("th", {})), h2 = el("tr", {}, el("th", {}));
-    for (const x of ndays) {
-      h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "3" }, `Day ${x.day} · ${x.label}`));
-      h2.append(el("th", { class: "gap" }), el("th", {}, "NH3"), el("th", {}, "NOx"), el("th", {}, "NH3 col."));
-    }
-    const body = d.targets.map((t) => {
-      const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
-      for (const x of ndays) {
-        const r = ch.days[x.day].nitrogen[t.key] || {};
-        tr.append(el("td", { class: "gap" }),
-          el("td", { class: "v", style: tint("nh3", r.nh3), title: `${t.name}, day ${x.day}: ammonia near the surface ${f1(r.nh3)} ppb, highest ${f1(r.nh3_max)} ppb` }, f1(r.nh3)),
-          el("td", { class: "v", style: tint("nox", r.nox), title: `${t.name}, day ${x.day}: NO + NO2 near the surface ${f1(r.nox)} ppb, highest ${f1(r.nox_max)} ppb` }, f1(r.nox)),
-          el("td", { class: "v", style: tint("col", r.nh3_col), title: `${t.name}, day ${x.day}: ammonia column ${f1(r.nh3_col)} × 10¹⁵ molecules per cm²` }, f1(r.nh3_col)));
-      }
-      return tr;
-    });
-    out.push(el("section", { class: "card" },
-      el("h2", {}, "Nitrogen outlook by target"),
-      el("p", { class: "sub" }, `Box means for 1 to 2 pm local time from NASA GEOS-CF${cf ? ` (${cf.run} run)` : ""}. NH3 and NOx are near the surface in ppb; NH3 col. is the tropospheric column in 10¹⁵ molecules per cm². Darker means more, which is what the flights are looking for. There are no good-day thresholds yet.`),
-      el("div", { class: "scroll" }, el("table", { class: "chem" }, el("thead", {}, h1, h2), el("tbody", {}, body))),
-      el("div", { class: "key" }, el("span", {}, "NH3, ppb:"), ...TINT.nh3.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nh3[i - 1][0]} or more` : `${TINT.nh3[i - 1][0]} to ${lim}`)),
-        el("span", {}, "NOx, ppb:"), ...TINT.nox.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nox[i - 1][0]} or more` : `${TINT.nox[i - 1][0]} to ${lim}`)),
-        el("span", {}, "NH3 col. uses the same greens with steps at 2, 4, 6 and 8."))));
-  }
-  const avail = CHEM.filter((p) => d.days.some((x) => fig(`${p.id}_d${x.day}`)));
-  if (avail.length) {
-    const p = avail.find((x) => x.id === st.cprod) || avail[0];
+// One card that shows a product a day: a row of products (when there are several), a row of days, the figure and its numbers.
+// prodKey and dayKey name the fields of st that remember the choice, so two tabs can each keep their own.
+function productCard(d, list, prodKey, dayKey) {
+  const ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
+  const avail = list.filter((p) => d.days.some((x) => fig(`${p.id}_d${x.day}`)));
+  if (!avail.length) return null;
+    const p = avail.find((x) => x.id === st[prodKey]) || avail[0];
     const has = (n) => !!fig(`${p.id}_d${n}`);
-    const day = has(st.cday) ? st.cday : d.days.find((x) => has(x.day)).day;
-    st.cprod = p.id; st.cday = day;
+    const day = has(st[dayKey]) ? st[dayKey] : d.days.find((x) => has(x.day)).day;
+    st[prodKey] = p.id; st[dayKey] = day;
     const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day], cm = B.cams && B.cams.status === "ok" && B.cams.domains[d.key];
     const row = (t, cells) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...cells.map((c) => el("td", {}, c)));
     let head = [], rows = [], sub = "", shown = fig(`${p.id}_d${day}`), player = null, subNode = null, bodyNode = null, hint = "";
@@ -475,24 +452,70 @@ function chemistry() {
         ...rest.map((x) => `arrives ${pathText(r.back[x.id], true)}; leaves ${pathText(r.fwd[x.id], false)}`)]); });
       sub = `Arriving paths run ${B.traj.back_hours} hours back from ${td.arrive}. Leaving paths run ${B.traj.fwd_hours} hours on from ${td.release}. Distances are straight lines from the centre of the box. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
     }
-    out.push(el("section", { class: "card" },
+    return el("section", { class: "card" },
       el("h2", {}, shown.title),
-      el("div", { class: "row" }, seg(avail, p.id, (v) => { st.cprod = v; save(); render(); }, "Product")),
+      list.length > 1 ? el("div", { class: "row" }, seg(avail, p.id, (v) => { st[prodKey] = v; save(); render(); }, "Product")) : null,
       views ? el("div", { class: "row" }, seg(tviews, tview, (v) => { st.tview = v; save(); render(); }, "Start points")) : null,
-      el("div", { class: "row" }, seg(d.days.map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !has(x.day) })), day, (v) => { st.cday = v; save(); render(); }, "Day"),
+      el("div", { class: "row" }, seg(d.days.map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !has(x.day) })), day, (v) => { st[dayKey] = v; save(); render(); }, "Day"),
         el("span", { class: "sub" }, "Left and right arrow keys change the day.")),
       hint ? el("p", { class: "sub" }, hint) : null,
       player || figure(shown),
       subNode || (sub ? el("p", { class: "sub" }, sub) : null),
-      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain", style: head.length >= 6 ? "min-width:760px" : null }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), bodyNode || el("tbody", {}, rows))) : null));
+      rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain", style: head.length >= 6 ? "min-width:760px" : null }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), bodyNode || el("tbody", {}, rows))) : null);
+}
+function trajectories() {
+  const d = dom(), card = productCard(d, CHEM.filter((x) => x.id === "traj"), "tprod", "tday");
+  if (!card) return [el("section", { class: "card" }, el("h2", {}, "Trajectories"),
+    el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.traj <cycle> out/<run> and python -m farmflux.traj3d <cycle> out/<run>"))];
+  const kinds = [["Grid across each box", "Paths from a grid of points across each whole target box, one map for every hour of the flight window. Use the slider or Play to step through the hours and see how the inflow and outflow change."],
+    ["Box centre, wind sources compared", "Paths from the centre of each box with every wind source side by side, to see how much the models differ."],
+    ["With height", "Paths that also rise and sink with the GFS vertical motion, started at three heights above the ground, with a panel under the maps that shows how high each path travels."]];
+  return [el("section", { class: "card" }, el("h2", {}, "Trajectories: where the air over each target comes from and where it goes"),
+      el("p", { class: "sub" }, "Backward and forward trajectories (air paths) computed here from the forecast winds. Pick a view under \"Start points\" in the card below."),
+      el("table", { class: "plain" }, el("tbody", {}, kinds.map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b))))),
+      el("p", { class: "sub" }, "These are this page's own calculations, not HYSPLIT or STILT, and none of them mixes or spreads the air. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place.")),
+    card];
+}
+function chemistry() {
+  const d = dom(), ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
+  if (!ch && !tj && !(B.satcheck && B.satcheck.domains[d.key]) && !(B.nh3check && B.nh3check.domains[d.key])) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
+    el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
+  const out = [], cf = B.chem && B.chem.geoscf;
+  const ndays = d.days.filter((x) => ch && ch.days[x.day] && ch.days[x.day].nitrogen);
+  if (ndays.length) {
+    const h1 = el("tr", {}, el("th", {})), h2 = el("tr", {}, el("th", {}));
+    for (const x of ndays) {
+      h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "3" }, `Day ${x.day} · ${x.label}`));
+      h2.append(el("th", { class: "gap" }), el("th", {}, "NH3"), el("th", {}, "NOx"), el("th", {}, "NH3 col."));
+    }
+    const body = d.targets.map((t) => {
+      const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
+      for (const x of ndays) {
+        const r = ch.days[x.day].nitrogen[t.key] || {};
+        tr.append(el("td", { class: "gap" }),
+          el("td", { class: "v", style: tint("nh3", r.nh3), title: `${t.name}, day ${x.day}: ammonia near the surface ${f1(r.nh3)} ppb, highest ${f1(r.nh3_max)} ppb` }, f1(r.nh3)),
+          el("td", { class: "v", style: tint("nox", r.nox), title: `${t.name}, day ${x.day}: NO + NO2 near the surface ${f1(r.nox)} ppb, highest ${f1(r.nox_max)} ppb` }, f1(r.nox)),
+          el("td", { class: "v", style: tint("col", r.nh3_col), title: `${t.name}, day ${x.day}: ammonia column ${f1(r.nh3_col)} × 10¹⁵ molecules per cm²` }, f1(r.nh3_col)));
+      }
+      return tr;
+    });
+    out.push(el("section", { class: "card" },
+      el("h2", {}, "Nitrogen outlook by target"),
+      el("p", { class: "sub" }, `Box means for 1 to 2 pm local time from NASA GEOS-CF${cf ? ` (${cf.run} run)` : ""}. NH3 and NOx are near the surface in ppb; NH3 col. is the tropospheric column in 10¹⁵ molecules per cm². Darker means more, which is what the flights are looking for. There are no good-day thresholds yet.`),
+      el("div", { class: "scroll" }, el("table", { class: "chem" }, el("thead", {}, h1, h2), el("tbody", {}, body))),
+      el("div", { class: "key" }, el("span", {}, "NH3, ppb:"), ...TINT.nh3.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nh3[i - 1][0]} or more` : `${TINT.nh3[i - 1][0]} to ${lim}`)),
+        el("span", {}, "NOx, ppb:"), ...TINT.nox.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nox[i - 1][0]} or more` : `${TINT.nox[i - 1][0]} to ${lim}`)),
+        el("span", {}, "NH3 col. uses the same greens with steps at 2, 4, 6 and 8."))));
   }
+  const pc = productCard(d, CHEM.filter((x) => x.id !== "traj"), "cprod", "cday");
+  if (pc) out.push(pc);
   const sat = satCard(d);
   if (sat) out.push(sat);
   out.push(el("section", { class: "card" }, el("h2", {}, "Where the chemistry comes from"),
     el("table", { class: "plain" }, el("tbody", {},
       [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
-       ["Air paths", "Computed on this page's own code from RRFS, HRRR and GFS winds: from a grid of points across each whole box with one wind source, and from the box centre with every wind source side by side. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
+       ["Air paths", "Now on the Trajectories tab. Computed on this page's own code from RRFS, HRRR and GFS winds: from a grid of points across each whole box with one wind source, from the box centre with every wind source side by side, and with height from GFS winds on pressure levels. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
        ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday. Ammonia is the TROPESS retrieval from CrIS on NOAA-20 (NASA JPL, forward stream, summary product), downloaded from NASA GES DISC with an Earthdata login; those files arrive several days late, so the ammonia check pools the newest week there is."],
        ["ECMWF CAMS", B.cams && B.cams.status === "ok"
          ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`
@@ -665,13 +688,14 @@ function render() {
   for (const a of document.querySelectorAll("#tabs a")) a.getAttribute("href") === "#" + v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $("#stamp").textContent = `${B.cycle_label} model runs · built ${B.generated.replace("T", " ").replace("Z", " UTC")}`;
   const ds = $("#domseg"); ds.replaceChildren(...Object.values(B.domains).map((d) => el("button", { type: "button", "aria-pressed": String(d.key === dom().key), onclick: () => { st.dom = d.key; st.cell = null; save(); render(); } }, d.name)));
-  $("#main").replaceChildren(...({ overview, now, maps, chemistry, targets, outlook, links, method })[v]().filter(Boolean));
+  $("#main").replaceChildren(...({ overview, now, maps, chemistry, trajectories, targets, outlook, links, method })[v]().filter(Boolean));
 }
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 addEventListener("keydown", (e) => {
-  if (view() === "chemistry" && ["ArrowLeft", "ArrowRight"].includes(e.key) && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
-    const ok = dom().days.map((x) => x.day).filter((n) => fig(`${st.cprod}_d${n}`)), i = ok.indexOf(st.cday) + (e.key === "ArrowRight" ? 1 : -1);
-    if (ok[i] != null) { st.cday = ok[i]; save(); render(); }
+  if (["chemistry", "trajectories"].includes(view()) && ["ArrowLeft", "ArrowRight"].includes(e.key) && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
+    const [prod, dayKey] = view() === "chemistry" ? [st.cprod, "cday"] : ["traj", "tday"];
+    const ok = dom().days.map((x) => x.day).filter((n) => fig(`${prod}_d${n}`)), i = ok.indexOf(st[dayKey]) + (e.key === "ArrowRight" ? 1 : -1);
+    if (ok[i] != null) { st[dayKey] = ok[i]; save(); render(); }
     return;
   }
   if (view() !== "maps" || !["ArrowLeft", "ArrowRight"].includes(e.key) || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;

@@ -7,8 +7,10 @@
     python -m farmflux.nh3check pack                                # print soundings and CAMS columns to a log
     python -m farmflux.nh3check unpack job.log                      # read them back from a saved log
 
-Adds the figure ``sat_nh3`` to each region's "Chemistry" group and an ``nh3check`` block to
-brief.json. Everything is an ammonia column in 10^15 molecules per cm2.
+Adds two figures to each region's "Chemistry" group and an ``nh3check`` block to brief.json:
+``sat_nh3`` shows the three sources as smoothed fields (a Gaussian-weighted mean of the values at
+the soundings, the same for all three, so they can be compared at a glance) and ``sat_nh3_dots``
+shows every sounding as a dot. Everything is an ammonia column in 10^15 molecules per cm2.
 
 * TROPESS (JPL): CrIS on NOAA-20, the early-afternoon pass, every daytime sounding of the newest
   days in NASA's archive (see ``farmflux/tropess.py``). The forward stream retrieves a thin
@@ -39,6 +41,11 @@ from .config import BRIEF_DOMAINS, UTC, Domain
 
 NDAYS = 7                       # days pooled
 CAMS_WAIT = 8                   # minutes "fetch" waits for the CAMS store before it goes on without CAMS
+SMOOTH_KM = 75.0                # the smoothed maps: width (standard deviation) of the Gaussian weights, about one sounding spacing
+GRID_DEG = 0.2                  # and the spacing of the grid they are drawn on
+MIN_WEIGHT = 3.0                # a grid point is drawn when the soundings near it weigh at least this much (one on the spot weighs 1)
+PAD_DEG = 4.0                   # the smoothed maps are computed this far beyond the region's box, to fill the map panel
+FEW = 0.25                      # hatch the TROPESS map where under this share of the nearby soundings detected ammonia
 SPAN = 21                       # and they must lie within this many days of the newest one
 MOL_M2 = 6.02214076e4           # mol per m2 -> 1e15 molecules per cm2
 KG_M2 = 1e3 / 17.031 * 6.02214076e23 / 1e4 / 1e15      # kg of NH3 per m2 -> 1e15 molecules per cm2
@@ -323,6 +330,77 @@ def figure(dom: Domain, s: dict, panels: list[tuple], label: str, out: Path) -> 
     return M.save(L.fig, out)
 
 
+def smooth_field(lon, lat, v, extent, sigma_km: float = SMOOTH_KM, step: float = GRID_DEG, min_weight: float = MIN_WEIGHT):
+    """Scattered values as a smooth field: at every grid point the mean of the values around it, weighted
+    by a Gaussian of the distance. Returns (grid longitudes, grid latitudes, field, weight); the field is
+    NaN where the summed weight is under ``min_weight``, which is where there are too few values near."""
+    lon, lat, v = (np.asarray(a, "f8") for a in (lon, lat, v))
+    w, e, so, n = extent
+    glon = np.arange(w, e + step / 2, step)
+    glat = np.arange(so, n + step / 2, step)
+    reach = 4.0 * sigma_km / 111.19
+    ok = np.isfinite(v) & np.isfinite(lon) & np.isfinite(lat) & (lat >= so - reach) & (lat <= n + reach)
+    ok &= (lon >= w - reach / np.cos(np.deg2rad(min(max(abs(so), abs(n)), 80.0)))) & (lon <= e + reach / np.cos(np.deg2rad(min(max(abs(so), abs(n)), 80.0))))
+    lon, lat, v = lon[ok], lat[ok], v[ok]
+    num = np.zeros((len(glat), len(glon)))
+    den = np.zeros((len(glat), len(glon)))
+    for j, y in enumerate(glat):
+        near = np.abs(lat - y) <= reach
+        if not near.any():
+            continue
+        dy = (lat[near] - y) * 111.19
+        dx = (glon[:, None] - lon[near][None, :]) * 111.19 * np.cos(np.deg2rad(y))
+        wt = np.exp(-(dx ** 2 + dy[None, :] ** 2) / (2.0 * sigma_km ** 2))
+        num[j] = (wt * v[near][None, :]).sum(axis=1)
+        den[j] = wt.sum(axis=1)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        field = np.where(den >= min_weight, num / den, np.nan)
+    return glon, glat, field, den
+
+
+def field_figure(dom: Domain, s: dict, panels: list[tuple], label: str, out: Path) -> Path:
+    """One smoothed map per source, all made the same way from the values at the soundings.
+    ``panels``: (title, sub, values at the soundings or None); the first is TROPESS."""
+    import matplotlib as mpl
+
+    from . import chem as C, maps as M, style as S
+
+    L = M.Layout(dom, len(panels), key_h=1.06, bar_y=0.5)
+    levels = list(C.NH3C_LEVELS) + [1.0e9]
+    w, e, so, n = dom.extent
+    area = (w - PAD_DEG, e + PAD_DEG, so - PAD_DEG, n + PAD_DEG)     # the map panel shows a little more than the region's box
+    for k, (ax, (title, sub, v)) in enumerate(zip(L.axes, panels)):
+        M.base(ax, dom, labels=(k == 0), lw=0.8)
+        if v is not None:
+            glon, glat, f, _ = smooth_field(s["lon"], s["lat"], v, area)
+            if np.isfinite(f).any():
+                ax.contourf(glon, glat, f, levels=levels, cmap=C.NH3C_CMAP, norm=C.NH3C_NORM, transform=M.PC, zorder=2,
+                            antialiased=True)
+            if k == 0:
+                # where CrIS mostly saw nothing, a low mean is "no signal" and not a measured low: mark it
+                _, _, share, _ = smooth_field(s["lon"], s["lat"], np.where(np.isfinite(v), np.asarray(v) >= DETECT, np.nan).astype("f8"), area)
+                few = np.where(np.isfinite(share), (share < FEW).astype("f8"), 0.0)
+                if few.any():
+                    with mpl.rc_context({"hatch.color": "#8f98a3", "hatch.linewidth": 0.5}):
+                        ax.contourf(glon, glat, few, levels=[0.5, 1.5], colors="none", hatches=["....."], transform=M.PC, zorder=3)
+        M.tag(ax, title, sub)
+    L.bar(0.012, 0.36, C.NH3C_CMAP, C.NH3C_NORM, "NH3 column, 10¹⁵ molecules per cm²", ticks=C.NH3C_LEVELS,
+          ticklabels=[f"{v:g}" for v in C.NH3C_LEVELS], extend="max")
+    kx = L.fig.add_axes(L._rect(0.41, 0.58, 0.42, 0.3))
+    kx.set_axis_off()
+    kx.set_xlim(0, 0.58 * L.width)
+    kx.set_ylim(0, 0.3)
+    from matplotlib.patches import Rectangle
+
+    with mpl.rc_context({"hatch.color": "#8f98a3", "hatch.linewidth": 0.5}):
+        kx.add_patch(Rectangle((0.0, 0.08), 0.3, 0.14, fc="white", ec="#aab2bd", lw=0.5, hatch="....."))
+    kx.text(0.4, 0.15, f"TROPESS: ammonia detected in under 1 in {round(1 / FEW)} soundings (cold ground or cloud hides the signal)",
+            fontsize=8.5, va="center", color=S.INK)
+    L.note(f"Daytime CrIS soundings from {label}, averaged with Gaussian weights {SMOOTH_KM:g} km wide. The models are read at "
+           "the same soundings and smoothed the same way. No averaging kernels applied.")
+    return M.save(L.fig, out)
+
+
 # --------------------------------------------------------------------- build
 def _mean(v) -> float | None:
     v = np.asarray(v, "f8")
@@ -356,7 +434,7 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
     brief = json.loads(brief_file.read_text())
     for dom in BRIEF_DOMAINS:
         info = brief["domains"][dom.key]
-        info["figures"] = [f for f in info["figures"] if f["id"] != "sat_nh3"]
+        info["figures"] = [f for f in info["figures"] if f["id"] not in ("sat_nh3", "sat_nh3_dots")]
     brief.pop("nh3check", None)
     days = period(ndays, end)
     if not days:
@@ -370,7 +448,7 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
     label = (f"{days[0].day} to {days[-1].day} {days[-1]:%b}" if same else f"{days[0].day} {days[0]:%b} to {days[-1].day} {days[-1]:%b}") \
         if len(days) > 1 else f"{days[0].day} {days[0]:%b}"
     block = {"days": [f"{d:%Y-%m-%d}" for d in days], "label": label, "newest": f"{days[-1]:%a} {days[-1].day} {days[-1]:%b}",
-             "detect": DETECT, "min_n": MIN_N, "soundings": int(len(s["t"])),
+             "detect": DETECT, "min_n": MIN_N, "soundings": int(len(s["t"])), "smooth_km": SMOOTH_KM, "few": FEW,
              "geoscf": bool(np.isfinite(g).any()), "cams": bool(np.isfinite(c).any()), "domains": {}}
     print(f"nh3check: {len(days)} days ({label}), {len(s['t'])} daytime soundings over the lower 48, "
           f"GEOS-CF {'yes' if block['geoscf'] else 'no'}, CAMS {'yes' if block['cams'] else 'no'}", flush=True)
@@ -390,12 +468,17 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
         panels = [("TROPESS", "CrIS on NOAA-20, early afternoon", s["col"]),
                   ("GEOS-CF", "at the same soundings" if block["geoscf"] else "not available", g if block["geoscf"] else None),
                   ("CAMS", "at the same soundings" if block["cams"] else "not available for these days", c if block["cams"] else None)]
-        p = figure(dom, s, panels, label, out / dom.key / "sat_nh3.png")
+        source = ("TROPESS CrIS-JPSS1 L2 ammonia, forward stream (NASA JPL, GES DISC); GEOS-CF analysis"
+                  + ("; CAMS 00Z forecasts" if block["cams"] else ""))
+        p = field_figure(dom, s, panels, label, out / dom.key / "sat_nh3.png")
         info["figures"].append({
             "id": "sat_nh3", "group": "Chemistry", "title": f"Ammonia seen by TROPESS beside GEOS-CF and CAMS, {label}",
-            "source": "TROPESS CrIS-JPSS1 L2 ammonia, forward stream (NASA JPL, GES DISC); GEOS-CF analysis"
-                      + ("; CAMS 00Z forecasts" if block["cams"] else ""),
-            "note": "Columns as delivered; no averaging kernels applied.", "file": f"{dom.key}/{p.name}"})
+            "source": source, "note": f"Soundings smoothed with Gaussian weights {SMOOTH_KM:g} km wide; columns as delivered, "
+                                      "no averaging kernels applied.", "file": f"{dom.key}/{p.name}"})
+        p = figure(dom, s, panels, label, out / dom.key / "sat_nh3_dots.png")
+        info["figures"].append({
+            "id": "sat_nh3_dots", "group": "Chemistry", "title": f"Ammonia at each TROPESS sounding beside GEOS-CF and CAMS, {label}",
+            "source": source, "note": "Columns as delivered; no averaging kernels applied.", "file": f"{dom.key}/{p.name}"})
         block["domains"][dom.key] = rec
         a = rec["all"]
         print(f"nh3check {dom.key}: {rec['n']} soundings, {a['detected']} at {DETECT:g} or more; means TROPESS {a['tropess']}, "

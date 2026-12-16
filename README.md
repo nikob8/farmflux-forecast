@@ -37,7 +37,7 @@ Or step by step:
 | 3d2 | `python -m farmflux.traj3d 2026121412 out/2026121412` | air paths with height: paths from 100, 500 and 1,500 m above each box centre that follow the GFS wind and its vertical motion, drawn on maps with a height-against-time panel for every target; downloads its own GFS pressure-level fields |
 | 3e | `python -m farmflux.cams build 2026121412 out/2026121412` | ammonia and NO + NO2 in GEOS-CF and CAMS side by side; left out when no CAMS run is on disk and no key is set |
 | 3f | `python -m farmflux.satcheck build out/2026121412` | satellite check: NO2 and formaldehyde columns from TEMPO and TROPOMI beside GEOS-CF and CAMS for the newest complete satellite day (`--day YYYYMMDD` picks another) |
-| 3g | `python -m farmflux.nh3check build out/2026121412` | ammonia check: the newest week of TROPESS CrIS soundings beside GEOS-CF and CAMS read at the same place and time. Download the soundings first with `python -m farmflux.nh3check fetch` (needs `EARTHDATA_TOKEN`; the CAMS part needs `ADS_API_KEY`) |
+| 3g | `python -m farmflux.nh3check build out/2026121412` | ammonia check: the newest week of TROPESS CrIS soundings beside GEOS-CF and CAMS read at the same place and time, drawn as smoothed fields (a Gaussian-weighted mean of the values at the soundings, 75 km wide, the same for all three) and as one dot per sounding. Download the soundings first with `python -m farmflux.nh3check fetch` (needs `EARTHDATA_TOKEN`; the CAMS part needs `ADS_API_KEY`) |
 | 4a | `node deck/build_deck.js out/2026121412 briefing.pptx` | the weather deck |
 | 4b | `node deck/build_chem_deck.js out/2026121412 chemistry.pptx` | the chemistry deck |
 | 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
@@ -134,7 +134,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `farmflux/traj3d.py` | air paths with height from GFS pressure-level winds: download, three-dimensional integration, numbers and the map-plus-height figure (own integration, tested against steady wind, steady sinking, terrain-following flow, a there-and-back run and the interpolation in space, pressure and time) |
 | `farmflux/cams.py` | CAMS access check, download, the two-model figure and numbers (needs `ADS_API_KEY` to download) |
 | `farmflux/satcheck.py` | satellite check: reads TEMPO, TROPOMI, GEOS-CF and CAMS columns for one day, draws them side by side and writes box means (the CAMS part needs `ADS_API_KEY`) |
-| `farmflux/tropess.py`, `farmflux/nh3check.py` | ammonia check: lists and downloads TROPESS CrIS soundings (the token goes only to NASA's Earthdata hosts and is never printed), reads GEOS-CF and CAMS at the same soundings, draws the dot maps and writes box means |
+| `farmflux/tropess.py`, `farmflux/nh3check.py` | ammonia check: lists and downloads TROPESS CrIS soundings (the token goes only to NASA's Earthdata hosts and is never printed), reads GEOS-CF and CAMS at the same soundings, draws the smoothed maps and the dot maps and writes box means |
 | `deck/common.js` | theme, slide layouts and figure helpers shared by both decks |
 | `deck/build_deck.js` | weather slides from `brief.json` |
 | `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
