@@ -10,6 +10,11 @@ briefing compares with GEOS-CF, for one month, and keeps only the lower 48.
     python -m farmflux.camsemis pack [YYYYMM]          # print the small file to the log as text
     python -m farmflux.camsemis unpack job.log         # read it back out of a saved log
 
+What the store held in December 2026: CAMS-GLOB-ANT v6.2 (0.1 degree, monthly, years to 2026) with
+ammonia by sector, where livestock (agl) and fertilized soils (ags) carried 83% of the lower-48 total
+for December; and CAMS-GLOB-SOIL v2.4 (0.5 degree, monthly, years to 2023) with total soil NO.
+The ammonia file is 665 MB for a year, so ``fetch`` keeps only the month and the box (0.3 MB).
+
 Needs the same personal key as CAMS itself (environment variable ADS_API_KEY, never printed).
 Without it every command stops with a short note and exit status 0.
 """
@@ -39,7 +44,7 @@ WANT = {
                 "sectors": (("agl", "ags"), ("agriculture_livestock", "agriculture_soils"), ("agr",)),
                 "what": "ammonia from livestock and fertilized soils"},
     "no_soil": {"source": ("soil",), "variable": ("nitrogen_oxides", "nitrogen_monoxide", "nox", "nitrogen"),
-                "sectors": (("total",), ("sum",), ("soil_nox",), ("nox",), ("no",)),
+                "sectors": (("TotalSoilEmis",), ("total",), ("sum",)),
                 "what": "NO from soils"},
 }
 
@@ -211,13 +216,6 @@ def _read(path: Path, tag: str, year: int, month: int) -> dict | None:
             units = getattr(ds.variables[name], "units", "")
             print(f"   {name}: month index {k}, units '{units}', box mean {np.nanmean(a):.3e}, max {np.nanmax(a):.3e}, shape {a.shape}")
             total = a if total is None else total + a
-        # the other sectors, for the record: what share of the box total each carries
-        try:
-            parts = {n: float(np.nansum(_crop(ds, n, k)[2])) for n in maps if ds.variables[n].ndim >= 3}
-            whole = parts.get("sum") or sum(v for n, v in parts.items() if n != "sum") or 1.0
-            print("   share of the box total:", {n: round(v / whole, 3) for n, v in sorted(parts.items(), key=lambda x: -x[1])})
-        except Exception as e:  # noqa: BLE001
-            print(f"   sector shares not computed ({type(e).__name__}: {e})")
         return {"lat": lat.astype("f4"), "lon": lon.astype("f4"), "v": total.astype("f4"), "units": units,
                 "sectors": list(group), "file": path.name}
 
@@ -233,7 +231,12 @@ def fetch(year: int, month: int, root: Path | None = None, keep_raw: bool = Fals
         return None
     out = month_file(year, month, root)
     out.parent.mkdir(parents=True, exist_ok=True)
-    client = cams._client()
+    import cdsapi
+
+    try:
+        client = cdsapi.Client(url=cams.URL, key=cams.key(), progress=False)  # no progress bar: it floods a build log
+    except TypeError:
+        client = cams._client()
     save, meta = {}, {"year": year, "month": month, "fields": {}}
     for tag in WANT:
         try:
