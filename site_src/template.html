@@ -88,6 +88,8 @@ figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 
 figure .paper { background: var(--paper); border-radius: 8px; padding: 8px; border: 1px solid var(--line); }
 figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 figcaption { color: var(--muted); font-size: 13px; }
+figure.big img { width: min(100%, 1100px, calc(84vh * var(--ar, 1.45))); }
+figure.big a { display: block; cursor: zoom-in; }
 .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
 /* chemistry outlook: tinted cells, darker is higher */
 table.chem { border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; min-width: 760px; width: 100%; }
@@ -156,13 +158,15 @@ const PRODUCTS = [
   { id: "clouds", name: "Cloud and precipitation", perDay: true }, { id: "ceiling", name: "Ceilings", perDay: true },
   { id: "pbl", name: "Boundary layer and wind", perDay: true }, { id: "refs", name: "Ensemble chances", perDay: true },
   { id: "icing", name: "Icing by altitude", perDay: true },
-  { id: "compare_d1", name: "Model agreement" }, { id: "flyable", name: "Flyable hours" },
-  { id: "steady", name: "Wind steadiness" }, { id: "soil", name: "Soil" },
+  { id: "compare_d1", name: "Model agreement", note: "This product is for Day 1 only: each model at the same time, side by side." },
+  { id: "flyable", name: "Flyable hours", note: "This product shows all three days in one figure." },
+  { id: "steady", name: "Wind steadiness", note: "This product shows all three days in one figure." },
+  { id: "soil", name: "Soil", note: "One figure: soil temperature on Day 1 and Day 3, soil moisture on Day 1, and the precipitation before Day 3." },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field" };
+const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field", noaa: null };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour, tday: st.tday, nh3view: st.nh3view })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour, tday: st.tday, nh3view: st.nh3view, noaa: st.noaa })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
 const view = () => (["overview", "now", "maps", "chemistry", "trajectories", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
@@ -226,9 +230,21 @@ function overview() {
   out.push(el("section", { class: "card" }, el("h2", {}, "Where and when the draft criteria are met"),
     el("p", { class: "sub" }, "Hours in the flight window that are dry, free of ceilings below 5,000 ft and have 2 to 10 m/s of boundary-layer wind. Outlines show which limit is in the way."), figure(fig("flyable"))));
   const wpc = B.external.filter((e) => e.kind === "wpc"), spc = B.external.filter((e) => e.kind === "spc");
-  if (wpc.length) out.push(el("section", { class: "card" }, el("h2", {}, "National picture from NOAA"),
-    el("p", { class: "sub" }, "Weather Prediction Center forecast charts and Storm Prediction Center convective outlooks, as issued when this page was built. Valid dates are printed on each image."),
-    el("div", { class: "heads" }, [...wpc, ...spc].map((e) => el("div", { class: "paper", style: "padding:6px;background:var(--paper)" }, el("img", { src: e.file, alt: e.kind === "wpc" ? "WPC national forecast chart" : `SPC convective outlook, day ${e.day}`, style: "max-width:100%;display:block", loading: "lazy" }))))));
+  // one chart at a time, large: five across made them too small to read
+  const charts = [
+    ...wpc.map((e) => ({ id: "wpc" + e.n, name: `Fronts · WPC ${e.n}`, e, alt: `WPC national forecast chart ${e.n} of ${wpc.length}`,
+      cap: `Weather Prediction Center national forecast chart ${e.n} of ${wpc.length}: fronts, pressure centres and the type of precipitation. Chart 1 is WPC's first forecast day, and the valid time is printed at the top of each chart.` })),
+    ...spc.map((e) => ({ id: "spc" + e.day, name: `Storms · SPC Day ${e.day}`, e, alt: `SPC convective outlook, day ${e.day}`,
+      cap: `Storm Prediction Center convective outlook that covers the Day ${e.day} flight window${e.valid ? `, valid ${e.valid}` : ""}.` }))];
+  if (charts.length) {
+    const cur = charts.find((c) => c.id === st.noaa) || charts[0];
+    const img = el("img", { src: cur.e.file, alt: cur.alt, onload: (ev) => ev.target.style.setProperty("--ar", (ev.target.naturalWidth / ev.target.naturalHeight).toFixed(3)) });
+    out.push(el("section", { class: "card" }, el("h2", {}, "National picture from NOAA"),
+      el("p", { class: "sub" }, "Weather Prediction Center forecast charts and Storm Prediction Center convective outlooks, as issued when this page was built. Pick a chart to see it large, and select the chart itself to open it at full size in a new tab."),
+      el("div", { class: "row" }, seg(charts, cur.id, (v) => { st.noaa = v; save(); render(); }, "NOAA chart")),
+      el("figure", { class: "big" }, el("div", { class: "paper" }, el("a", { href: cur.e.file, target: "_blank", rel: "noopener", title: "Open this chart at full size in a new tab" }, img)),
+        el("figcaption", {}, cur.cap))));
+  }
   return out;
 }
 function detail() {
@@ -261,7 +277,7 @@ function maps() {
     el("h2", {}, (fig(id) || {}).title || p.name),
     el("div", { class: "row" }, seg(PRODUCTS, p.id, (v) => { st.product = v; save(); render(); }, "Product")),
     el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"),
-      el("span", { class: "sub" }, p.perDay ? "Left and right arrow keys change the day." : "This product shows all three days in one figure.")),
+      el("span", { class: "sub" }, p.perDay ? "Left and right arrow keys change the day." : p.note || "")),
     figure(fig(id)))];
 }
 // ---- chemistry: nitrogen species, emissions, smoke and dust, air paths
