@@ -420,10 +420,15 @@ function productCard(d, list, prodKey, dayKey) {
       if (hourly.length > 1) useHours(hourly, midHour, "the nitrogen species", (fr) => [nSub(fr.time), nRows(fr.nitrogen)]);
       else { rows = nRows(cd.nitrogen); sub = nSub(cd.nitrogen_time); }
     } else if (p.id === "cams" && cm && cm.days[day]) {
-      const rec = cm.days[day], pair = (t, k, kind) => [(rec.geoscf || {})[t.key], rec.cams[t.key]].map((r) => el("td", { class: "v", style: tint(kind, r && r[k]) }, r && r[k] != null ? f1(r[k]) : "–"));
+      const rec = cm.days[day], pair = (fr, t, k, kind) => [(fr.geoscf || {})[t.key], fr.cams[t.key]].map((r) => el("td", { class: "v", style: tint(kind, r && r[k]) }, r && r[k] != null ? f1(r[k]) : "–"));
       head = ["Target box", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS"];
-      rows = d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(t, "nh3", "nh3"), ...pair(t, "nox", "nox"), ...pair(t, "nh3_col", "col")));
-      sub = `Box means for ${rec.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment. Columns are in 10¹⁵ molecules per cm²: troposphere for GEOS-CF, whole atmosphere for CAMS, which for ammonia is nearly the same. The lowest level of CAMS sits nearer the ground than that of GEOS-CF, which alone can make CAMS read higher close to sources. Where the two models differ, treat the amount as uncertain.`;
+      const cRows = (fr) => d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(fr, t, "nh3", "nh3"), ...pair(fr, t, "nox", "nox"), ...pair(fr, t, "nh3_col", "col")));
+      const cSub = (fr) => `Box means for ${fr.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment.` +
+        (fr.cams_step ? (fr.between ? ` CAMS gives these fields every 3 hours, so this hour is filled in between its ${fr.cams_step} steps.` : ` This hour is CAMS's own ${fr.cams_step} step.`) : "") +
+        ` Columns are in 10¹⁵ molecules per cm²: troposphere for GEOS-CF, whole atmosphere for CAMS, which for ammonia is nearly the same. The lowest level of CAMS sits nearer the ground than that of GEOS-CF, which alone can make CAMS read higher close to sources. Where the two models differ, treat the amount as uncertain.`;
+      const frames = (rec.hours || []).filter((x) => fig(x.fig));
+      if (frames.length > 1) useHours(frames, rec.hours[rec.mid].h, "the two models", (fr) => [cSub(fr), cRows(fr)]);
+      else { rows = cRows(rec); sub = cSub(rec); }
     } else if (p.id === "emission" && cd.emission) {
       const E = cd.emission, inv = (B.chem.camsemis || {}).fields || {}, v = (r, k, f = f1) => (r && r[k] != null ? f(r[k]) : "–");
       head = ["Target box", "Farm NH3: GEOS-CF, mean of the day", "Farm NH3: CAMS inventory, mean of the month", "Soil NO: GEOS-CF, mean of the day", "Soil NO: CAMS inventory, mean of the month", "Soil state in the draft table"];
@@ -534,7 +539,7 @@ function chemistry() {
   if (sat) out.push(sat);
   out.push(el("section", { class: "card" }, el("h2", {}, "Where the chemistry comes from"),
     el("table", { class: "plain" }, el("tbody", {},
-      [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer. The nitrogen and particle maps are drawn for every hour of the flight window.`],
+      [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer. The nitrogen, two-model and particle maps are drawn for every hour of the flight window.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
        ["Air paths", "Now on the Trajectories tab. Computed on this page's own code from RRFS, HRRR and GFS winds: from a grid of points across each whole box with one wind source, from the box centre with every wind source side by side, and with height from GFS winds on pressure levels. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
        ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday. Ammonia is the TROPESS retrieval from CrIS on NOAA-20 (NASA JPL, forward stream, summary product), downloaded from NASA GES DISC with an Earthdata login; those files arrive several days late, so the ammonia check pools the newest week there is."],

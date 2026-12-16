@@ -30,7 +30,7 @@ import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .config import BRIEF_DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
+from .config import BRIEF_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 
 URL = os.environ.get("ADS_API_URL", "https://ads.atmosphere.copernicus.eu/api").rstrip("/")
 DATASET = "cams-global-atmospheric-composition-forecasts"
@@ -218,10 +218,16 @@ def map_times(cycle: datetime, days=DAYS) -> dict:
     return {(d.key, day): local_to_utc(d, day_date(cycle, d, day), mid) for d in BRIEF_DOMAINS for day in days}
 
 
+def window_times(cycle: datetime, days=DAYS) -> dict:
+    """{(region key, day, local hour): UTC time} for every hour of every flight window."""
+    return {(d.key, day, h): local_to_utc(d, day_date(cycle, d, day), h)
+            for d in BRIEF_DOMAINS for day in days for h in range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1)}
+
+
 def needed_leads(cycle: datetime, days=DAYS) -> list[int]:
-    """The 3-hourly forecast hours on either side of every map time."""
+    """The 3-hourly forecast hours on either side of every hour of every flight window."""
     run, out = run_for(cycle), set()
-    for when in map_times(cycle, days).values():
+    for when in window_times(cycle, days).values():
         h = (when - run).total_seconds() / 3600
         if 0 <= h <= 120:
             out.update({int(h // 3) * 3, min(120, int(-(-h // 3)) * 3)})
@@ -455,6 +461,15 @@ def compare_figure(dom: Domain, cf: dict | None, ca: dict, when: datetime, out: 
     return M.save(L.fig, out)
 
 
+def _frame(job) -> str:
+    """Draw one hourly two-model map in a worker process."""
+    from . import style as S
+
+    key, cf, ca, when, out = job
+    S.setup()
+    return str(compare_figure(DOMAINS[key], cf, ca, when, Path(out)))
+
+
 # --------------------------------------------------------------------- build
 def build(cycle: datetime, out: Path, days=DAYS) -> dict:
     """Add a two-model figure per day and a ``cams`` block to brief.json."""
@@ -496,34 +511,59 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
     except Exception as e:  # noqa: BLE001
         print(f"cams: GEOS-CF not reachable for the comparison ({type(e).__name__}: {e})")
         t0, nt, cf_run = None, 0, None
-    times = map_times(cycle, days)
+    hours = list(range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1))
+    mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
+    times = window_times(cycle, days)
+    for dom in BRIEF_DOMAINS:                                   # the day's own map is now the middle hour's file
+        for old in (out / dom.key).glob("cams_d*.png"):
+            old.unlink()
+    # GEOS-CF for every hour of the windows. The chemistry step has usually cached them all; whatever is
+    # missing is asked for here, once, and after that only the cache is read.
+    if t0 is not None:
+        at = [t + timedelta(minutes=30) for t in times.values()]
+        got = C.cf_prefetch({"chm": at, "xgc": at}, t0, nt)
+        print("cams: GEOS-CF hours on disk: " + ", ".join(f"{k} {a} of {b}" for k, (a, b) in got.items()), flush=True)
+    jobs = []
     for day in days:
         for dom in BRIEF_DOMAINS:
             info = brief["domains"][dom.key]
             if day > len(info["days"]):
                 continue
-            when = times[(dom.key, day)]
-            ca = fields_at(data, when)
-            if ca is None:
-                continue
-            cf = None
-            if t0 is not None:
-                try:
-                    cf = C.cf_fields(when + timedelta(minutes=30), t0, nt)
-                except Exception as e:  # noqa: BLE001
-                    print(f"cams day {day} {dom.key}: GEOS-CF failed ({type(e).__name__}: {e})")
             label = info["days"][day - 1]["label"]
-            p = compare_figure(dom, cf, ca, when, out / dom.key / f"cams_d{day}.png")
-            src = f"ECMWF CAMS, {block['run']} run, 0.4 degree" + (f"; NASA GEOS-CF, {cf_run} run, 0.25 degree" if cf else "")
-            info["figures"].append({"id": f"cams_d{day}", "group": "Chemistry", "title": f"Nitrogen species in two models, {label}",
-                                    "source": src, "note": "Where both models put high values, the forecast is on firmer ground.",
-                                    "file": f"{dom.key}/{p.name}"})
-            rec = {"label": label, "time": fmt_local(dom, when), "cams": numbers(dom, ca)}
-            if cf:
-                rec["geoscf"] = {k: {n: v[n] for n in ("nh3", "nox", "nh3_col") if n in v}
-                                 for k, v in C.cf_numbers(dom, cf).items()}
+            frames, entries = [], {}
+            for h in hours:
+                when = times[(dom.key, day, h)]
+                ca = fields_at(data, when)
+                if ca is None:
+                    continue
+                cf = C.cf_fields(when + timedelta(minutes=30), t0, nt, cached_only=True) if t0 is not None else None
+                clock = fmt_local(dom, when, with_day=False)
+                fid = f"cams_d{day}_h{h:02d}"
+                jobs.append((dom.key, cf, ca, when, str(out / dom.key / f"{fid}.png")))
+                src = f"ECMWF CAMS, {block['run']} run, 0.4 degree" + (f"; NASA GEOS-CF, {cf_run} run, 0.25 degree" if cf else "")
+                entries[h] = {"id": fid, "group": "Chemistry by hour", "title": f"Nitrogen species in two models, {label}, {clock}",
+                              "source": src, "note": "Where both models put high values, the forecast is on firmer ground.",
+                              "file": f"{dom.key}/{fid}.png"}
+                a, b = ca["between"]
+                fr = {"h": h, "clock": clock, "time": fmt_local(dom, when), "fig": fid, "cams": numbers(dom, ca),
+                      "cams_step": f"{a:%HZ}" if a == b else f"{a:%HZ} and {b:%HZ}", "between": a != b}
+                if cf:
+                    fr["geoscf"] = {k: {n: v[n] for n in ("nh3", "nox", "nh3_col") if n in v}
+                                    for k, v in C.cf_numbers(dom, cf).items()}
+                frames.append(fr)
+            if not frames:
+                continue
+            m = min(range(len(frames)), key=lambda k: abs(frames[k]["h"] - mid))
+            info["figures"] += list(entries.values())
+            info["figures"].append({**entries[frames[m]["h"]], "id": f"cams_d{day}", "group": "Chemistry",
+                                    "title": f"Nitrogen species in two models, {label}"})
+            rec = {"label": label, "time": frames[m]["time"], "cams": frames[m]["cams"], "hours": frames, "mid": m}
+            if "geoscf" in frames[m]:
+                rec["geoscf"] = frames[m]["geoscf"]
             block["domains"][dom.key]["days"][str(day)] = rec
         print(f"cams day {day}: done", flush=True)
+    C._pool(_frame, jobs)
+    print(f"cams: {len(jobs)} hourly maps drawn", flush=True)
     brief["cams"] = block
     brief_file.write_text(json.dumps(brief, indent=1))
     return block
