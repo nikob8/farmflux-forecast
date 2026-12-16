@@ -1,9 +1,16 @@
-"""CAMS global emission inventories (ECMWF, Copernicus): the emissions behind the ECMWF model.
+"""CAMS global emission inventories (ECMWF, Copernicus): a stand-in for the emissions of the ECMWF model.
 
-The CAMS global forecast does not publish the emissions it applies hour by hour. It draws them
-from monthly inventories that Copernicus does publish: CAMS-GLOB-ANT for human sources, farms
-among them, and CAMS-GLOB-SOIL for NO from soils. This module downloads the two fields the
-briefing compares with GEOS-CF, for one month, and keeps only the lower 48.
+The CAMS global forecast does not publish the emissions it applies. Copernicus does publish the
+monthly CAMS global inventories: CAMS-GLOB-ANT for human sources, farms among them, and
+CAMS-GLOB-SOIL for NO from soils. This module downloads the two fields the briefing compares with
+GEOS-CF, for one month, and keeps only the lower 48.
+
+How close this is to the forecast: ECMWF's notes for cycle 49r1 (November 2024) name CAMS-GLOB-ANT 6.1
+and CAMS-GLOB-SOIL 2.4. Since cycle 50r1 (12 May 2026) the forecast uses CAMS-GLOB-ANT-M1 for human
+sources, a merged inventory that takes US EPA emissions over North America, and M1 is not in the
+store. So over the United States the ammonia map here (v6.2, built on EDGAR) is the published
+global inventory and not the one the forecast applies. The notes for 50r1 do not mention a change
+to soil NO.
 
     python -m farmflux.camsemis check                  # what the store offers, no download
     python -m farmflux.camsemis fetch [YYYYMM]         # farm ammonia and soil NO for that month

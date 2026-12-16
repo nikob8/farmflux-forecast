@@ -1,4 +1,4 @@
-# Checks the CAMS emission inventories (the emissions behind the ECMWF model): lists what the
+# Checks the published CAMS emission inventories (a stand-in for the ECMWF model's emissions): lists what the
 # Atmosphere Data Store offers, downloads farm ammonia and soil NO for one month, keeps the lower 48
 # and prints that small file to the log as text. Runs only when started by hand.
 # Needs the repository secret ADS_API_KEY.

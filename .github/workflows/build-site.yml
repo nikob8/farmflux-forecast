@@ -52,7 +52,7 @@ jobs:
           python -m farmflux.cams fetch-cycle "$CYCLE" || echo "CAMS download failed, continuing"
           # the few CAMS fields the satellite check compares with TEMPO and TROPOMI
           python -m farmflux.satcheck fetch-cams || echo "CAMS download for the satellite check failed, continuing"
-      # The emissions behind the ECMWF model: monthly inventories from the same store. The ammonia file is 665 MB
+      # The published CAMS emission inventories (a stand-in for the ECMWF model's emissions), from the same store. The ammonia file is 665 MB
       # for a year and changes rarely, so the small lower-48 copy of the month is kept between builds.
       - name: Month of the emission inventory
         run: echo "EMIS_MONTH=$(date -u -d "${CYCLE:0:8} +1 day" +%Y%m)" >> "$GITHUB_ENV"

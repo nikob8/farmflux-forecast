@@ -323,7 +323,8 @@ EMIS = [("e_nh3", "nh3_agr", "farm ammonia", "NH3 from agriculture, ng per m² p
 
 def emission_figure(dom: Domain, day_mean: dict | None, inv: dict | None, label: str, month: str, out: Path):
     """Four maps in a row: farm ammonia in GEOS-CF and in the CAMS inventory, then soil NO in both.
-    Each pair shares one colour scale. GEOS-CF is its mean over the day, the inventory its mean over the month."""
+    Each pair shares one colour scale. GEOS-CF is its mean over the day, the inventory its mean over the month.
+    The inventory is the published one, which is not exactly what ECMWF's forecast applies (see camsemis.py)."""
     scales = {"e_nh3": (ENH3_CMAP, ENH3_NORM, ENH3_LEVELS), "e_no": (ENO_CMAP, ENO_NORM, ENO_LEVELS)}
     L = M.Layout(dom, 4, key_h=1.06, bar_y=0.5)
     for c, (name, tag, word, unit) in enumerate(EMIS):
@@ -343,8 +344,8 @@ def emission_figure(dom: Domain, day_mean: dict | None, inv: dict | None, label:
             M.fill(ax, grid, inv[tag]["v"][np.ix_(j, i)], cmap, norm, mask_below=levels[0])
         M.tag(ax, f"CAMS inventory · {word}", f"mean of {month}" if have else "no data")
         L.bar(0.012 + c * 0.499, 0.3, cmap, norm, unit, ticks=levels, ticklabels=[f"{v:g}" for v in levels])
-    L.note("What each model puts into the air, not a measurement. GEOS-CF (NASA): mean over the local day. "
-           "CAMS (ECMWF): the monthly inventories its forecast draws on, the same every day of the month.")
+    L.note("Emissions as inputs, not measurements. GEOS-CF (NASA): what the model emits, mean over the local day. "
+           "CAMS: the published monthly inventories, a stand-in for what ECMWF's forecast applies.")
     return M.save(L.fig, out)
 
 
@@ -594,10 +595,10 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4)) -> dict:
             p = emission_figure(dom, day_mean, inv, label, date.strftime("%B"), out / dom.key / f"emission_d{day}.png")
             both = day_mean is not None and inv is not None
             new.append({"id": f"emission_d{day}", "group": "Chemistry",
-                        "title": f"Nitrogen emissions in {'the two models' if both else 'the model'}, {label}",
+                        "title": f"Nitrogen emissions{': GEOS-CF and the CAMS inventory' if both else ' in the model'}, {label}",
                         "source": "; ".join(x for x in (src_cf if day_mean is not None else "",
                                                         "CAMS global emission inventories (ECMWF, Copernicus)" if inv else "") if x),
-                        "note": "Emissions as the models apply them, not measurements.", "file": f"{dom.key}/{p.name}"})
+                        "note": "Emissions that go into the models, not measurements.", "file": f"{dom.key}/{p.name}"})
             rec["emission"] = emis_numbers(dom, day_mean, inv)
             rec["emission_hours"] = day_mean["hours"] if day_mean is not None else None
         info["figures"] += new

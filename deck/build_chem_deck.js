@@ -106,7 +106,7 @@ const sides = {
       s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.targets.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Emissions in two models: ${head}` });
       y += 0.42 + dom.targets.length * 0.3 + 0.16;
     }
-    if (y + 0.75 <= 6.9) s.addText("Box means, ng per m² per s. GEOS-CF: mean of the day. CAMS: its inventory, mean of the month. Not measurements.",
+    if (y + 0.75 <= 6.9) s.addText("Box means, ng per m² per s. GEOS-CF: mean of the day. CAMS: published inventory, mean of the month. Not measurements.",
       { x, y, w, h: 0.75, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Emission key" });
   },
   // GEOS-CF beside CAMS, one small table per species
@@ -218,7 +218,7 @@ function particleTitle(dom, day, lead) {
   const fig = (dom, id, day) => F(dom, `${id}_d${day}`);
   if (fig(mw, "nitrogen", 1)) await figureSlide("Day 1", fig(mw, "nitrogen", 1), { title: nitrogenTitle(mw, 1, "Day 1"), side: sides.nitrogen(mw, 1), caption: "" });
   if (fig(mw, "cams", 1)) await figureSlide("Day 1", fig(mw, "cams", 1), { title: camsTitle(mw, 1, "Day 1"), side: sides.cams(mw, 1), caption: "", figW: 9.7 });
-  if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: the emissions behind the two forecasts", side: sides.emission(mw, 1), caption: "", figW: 9.7 });
+  if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: emissions in GEOS-CF and the CAMS inventory", side: sides.emission(mw, 1), caption: "", figW: 9.7 });
   if (fig(mw, "trajgrid", 1)) await figureSlide("Day 1", fig(mw, "trajgrid", 1), { title: "Day 1: where the air comes from and goes", side: sides.trajGrid(mw, 1), caption: "", figW: 7.2 });
   else if (fig(mw, "traj", 1)) await figureSlide("Day 1", fig(mw, "traj", 1), { title: "Day 1: where the air comes from and goes", side: sides.traj(mw, 1), caption: "", figW: 7.2 });
   if (fig(mw, "particles", 1)) await figureSlide("Day 1", fig(mw, "particles", 1), { title: particleTitle(mw, 1, "Day 1"), side: sides.particles(mw, 1), caption: "" });
@@ -252,7 +252,7 @@ function particleTitle(dom, day, lead) {
   };
   card(MX, "Sources", [
     `Nitrogen species and emissions: NASA GEOS-CF version 2 at 0.25 degree, one 5-day forecast a day${cf ? ` (this deck uses the ${cf.run} run)` : ""}.`,
-    ...(cams ? [`Second opinion on ammonia and NOx: ECMWF CAMS at 0.4 degree, ${cams.run} run.` + (brief.chem.camsemis ? " Its emissions are shown from the monthly CAMS-GLOB inventories." : "")] : []),
+    ...(cams ? [`Second opinion on ammonia and NOx: ECMWF CAMS at 0.4 degree, ${cams.run} run.` + (brief.chem.camsemis ? " The emission maps use the published CAMS-GLOB inventories as a stand-in for its emissions." : "")] : []),
     "Smoke, dust and fires: NOAA RRFS and HRRR-Smoke at 3 km, the same runs as the weather briefing.",
     "Fine particles from all sources: GEOS-CF, because the NOAA 3 km models carry smoke and dust only.",
     "Air paths: computed by this project's own code from RRFS, HRRR and GFS winds.",

@@ -265,7 +265,7 @@ function maps() {
     figure(fig(id)))];
 }
 // ---- chemistry: nitrogen species, emissions, smoke and dust, air paths
-const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: "Two models" }, { id: "emission", name: "Emissions in the models" },
+const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: "Two models" }, { id: "emission", name: "Emissions" },
   { id: "particles", name: "Smoke, dust and particles" }, { id: "traj", name: "Air paths" }];
 // one hue per species, light to dark; the darkest step carries white text
 const TINT = { nh3: [[1, "#eef5dc"], [2, "#cfe6a8"], [3, "#9ccb74"], [5, "#5fa650"], [Infinity, "#237039"]],
@@ -429,10 +429,10 @@ function productCard(d, list, prodKey, dayKey) {
         return row(t, [v(r, "e_nh3_day"), v(r, "e_nh3_cams"), v(r, "e_no_day", (x) => x.toFixed(2)), v(r, "e_no_cams", (x) => x.toFixed(2)), c && c.S.label ? c.S.label : "–"]); });
       sub = "Box means in ng per m² per s. These are what each model puts into the air, not measurements. " +
         (cd.emission_hours ? `GEOS-CF (NASA) is averaged over the local day, from ${cd.emission_hours} hourly values 3 hours apart. Its farm ammonia follows an inventory with a seasonal and a daily cycle, the same from one day to the next. Its soil NO comes from a soil model that follows the forecast weather, so it changes from day to day. ` : "GEOS-CF emissions were not available for this day. ") +
-        (inv.nh3_agr || inv.no_soil ? `The CAMS columns are the monthly inventories that ECMWF's forecast draws on, the mean for ${B.chem.camsemis.month_name}, the same every day of the month` +
+        (inv.nh3_agr || inv.no_soil ? `The CAMS columns are the monthly CAMS global emission inventories that Copernicus publishes, the mean for ${B.chem.camsemis.month_name}, the same every day of the month` +
           (inv.nh3_agr ? `: CAMS-GLOB-ANT ${inv.nh3_agr.version} at 0.1 degree for ammonia from livestock and fertilized soils` : "") +
           (inv.no_soil ? `${inv.nh3_agr ? ", and" : ":"} CAMS-GLOB-SOIL ${inv.no_soil.version} at 0.5 degree for soil NO, which ends in ${inv.no_soil.year}, so that year's ${B.chem.camsemis.month_name} stands in` : "") +
-          ". CAMS does not publish the hour-by-hour emissions its forecast applies, so a monthly mean beside a day's mean is the closest like-for-like comparison. " : "The CAMS emission inventory was not available for this build. ") +
+          ". They are a stand-in for ECMWF's emissions and not the exact ones. CAMS does not publish the emissions its forecast applies, and since its May 2026 upgrade the forecast takes human-made emissions over North America from a merged inventory built on US EPA data (CAMS-GLOB-ANT-M1), which is not in the store. " : "The CAMS emission inventory was not available for this build. ") +
         "Neither model knows about a field fertilized yesterday. The soil state beside them comes from RRFS.";
     } else if (p.id === "particles" && cd.aerosol) {
       head = ["Target box", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
@@ -540,7 +540,7 @@ function chemistry() {
          ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`
          : "Not in this build. CAMS needs the project's Atmosphere Data Store key, which only the GitHub build holds."],
        ["ECMWF emissions", B.chem && B.chem.camsemis
-         ? `The CAMS global emission inventories (Copernicus), which are what ECMWF's forecast draws its emissions from: monthly maps of ammonia from livestock and fertilized soils and of NO from soils, shown under "Emissions in the models" for ${B.chem.camsemis.label}. CAMS does not publish the emissions its forecast applies hour by hour. Downloaded with the same key as CAMS.`
+         ? `The CAMS global emission inventories that Copernicus publishes: monthly maps of ammonia from livestock and fertilized soils (CAMS-GLOB-ANT) and of NO from soils (CAMS-GLOB-SOIL), shown under "Emissions" for ${B.chem.camsemis.label}. They stand in for ECMWF's emissions. CAMS does not publish the emissions its forecast applies, and since May 2026 its forecast uses a merged inventory with US EPA data over North America that is not in the store. Downloaded with the same key as CAMS.`
          : "Not in this build. The CAMS emission inventories need the project's Atmosphere Data Store key, which only the GitHub build holds."]]
         .map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b)))))));
   return out;
