@@ -265,7 +265,7 @@ function maps() {
     figure(fig(id)))];
 }
 // ---- chemistry: nitrogen species, emissions, smoke and dust, air paths
-const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: "Two models" }, { id: "emission", name: "Emissions in the model" },
+const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: "Two models" }, { id: "emission", name: "Emissions in the models" },
   { id: "particles", name: "Smoke, dust and particles" }, { id: "traj", name: "Air paths" }];
 // one hue per species, light to dark; the darkest step carries white text
 const TINT = { nh3: [[1, "#eef5dc"], [2, "#cfe6a8"], [3, "#9ccb74"], [5, "#5fa650"], [Infinity, "#237039"]],
@@ -399,23 +399,47 @@ function productCard(d, list, prodKey, dayKey) {
     const tviews = TVIEW.filter((v) => (v.id === "grid" ? hasGrid : v.id === "height" ? hasHeight : p.id === "traj" && td));
     const tview = (tviews.find((v) => v.id === st.tview) || tviews[0] || {}).id;
     const views = tviews.length > 1;
+    // maps drawn for every hour of the flight window: `draw(frame)` gives the text and the table rows for that hour
+    const hourly = (cd.hours || []).filter((x) => x.figs && x.figs[p.id] && fig(x.figs[p.id])).map((x) => ({ ...x, fig: x.figs[p.id] }));
+    const useHours = (frames, midH, what, draw) => {
+      const at = (h) => frames.findIndex((x) => x.h === h);
+      const start = Math.max(0, st.thour != null && at(st.thour) >= 0 ? at(st.thour) : at(midH));
+      subNode = el("p", { class: "sub" }, "");
+      bodyNode = el("tbody", {});
+      player = pathPlayer(frames, start, (fr) => { const [text, body] = draw(fr); subNode.textContent = text; bodyNode.replaceChildren(...body); });
+      hint = `One map for every hour from ${frames[0].clock} to ${frames[frames.length - 1].clock}. Press Play or drag the slider to watch ${what} change through the flight window.`;
+      rows = [true];
+    };
+    const midHour = cd.hours && cd.hours[cd.mid] ? cd.hours[cd.mid].h : null;
     if (p.id === "nitrogen" && cd.nitrogen) {
       head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
-      rows = d.targets.map((t) => { const r = cd.nitrogen[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
-      sub = `Box mean, with the highest grid value in brackets, for ${cd.nitrogen_time} and the hour after. Columns are in 10¹⁵ molecules per cm².`;
+      const nRows = (nit) => d.targets.map((t) => { const r = (nit || {})[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
+      const nSub = (time) => `Box mean, with the highest grid value in brackets, for ${time} and the hour after. Columns are in 10¹⁵ molecules per cm².`;
+      if (hourly.length > 1) useHours(hourly, midHour, "the nitrogen species", (fr) => [nSub(fr.time), nRows(fr.nitrogen)]);
+      else { rows = nRows(cd.nitrogen); sub = nSub(cd.nitrogen_time); }
     } else if (p.id === "cams" && cm && cm.days[day]) {
       const rec = cm.days[day], pair = (t, k, kind) => [(rec.geoscf || {})[t.key], rec.cams[t.key]].map((r) => el("td", { class: "v", style: tint(kind, r && r[k]) }, r && r[k] != null ? f1(r[k]) : "–"));
       head = ["Target box", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS"];
       rows = d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(t, "nh3", "nh3"), ...pair(t, "nox", "nox"), ...pair(t, "nh3_col", "col")));
       sub = `Box means for ${rec.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment. Columns are in 10¹⁵ molecules per cm²: troposphere for GEOS-CF, whole atmosphere for CAMS, which for ammonia is nearly the same. The lowest level of CAMS sits nearer the ground than that of GEOS-CF, which alone can make CAMS read higher close to sources. Where the two models differ, treat the amount as uncertain.`;
-    } else if (p.id === "emission" && cd.nitrogen) {
-      head = ["Target box", "NH3 from agriculture, ng/m²/s", "NO from soils, ng/m²/s", "Soil state in the draft table"];
-      rows = d.targets.map((t) => { const r = cd.nitrogen[t.key], c = (d.table[t.key] || {})[String(day)]; return row(t, [mm(r, "e_nh3"), mm(r, "e_no"), c && c.S.label ? c.S.label : "–"]); });
-      sub = "Box mean, with the highest grid value in brackets. These are the emissions GEOS-CF applies, from an inventory with a seasonal cycle and a soil model. They are not measurements, and the soil state beside them comes from RRFS.";
+    } else if (p.id === "emission" && cd.emission) {
+      const E = cd.emission, inv = (B.chem.camsemis || {}).fields || {}, v = (r, k, f = f1) => (r && r[k] != null ? f(r[k]) : "–");
+      head = ["Target box", "Farm NH3: GEOS-CF, mean of the day", "Farm NH3: CAMS inventory, mean of the month", "Soil NO: GEOS-CF, mean of the day", "Soil NO: CAMS inventory, mean of the month", "Soil state in the draft table"];
+      rows = d.targets.map((t) => { const r = E[t.key], c = (d.table[t.key] || {})[String(day)];
+        return row(t, [v(r, "e_nh3_day"), v(r, "e_nh3_cams"), v(r, "e_no_day", (x) => x.toFixed(2)), v(r, "e_no_cams", (x) => x.toFixed(2)), c && c.S.label ? c.S.label : "–"]); });
+      sub = "Box means in ng per m² per s. These are what each model puts into the air, not measurements. " +
+        (cd.emission_hours ? `GEOS-CF (NASA) is averaged over the local day, from ${cd.emission_hours} hourly values 3 hours apart. Its farm ammonia follows an inventory with a seasonal and a daily cycle, the same from one day to the next. Its soil NO comes from a soil model that follows the forecast weather, so it changes from day to day. ` : "GEOS-CF emissions were not available for this day. ") +
+        (inv.nh3_agr || inv.no_soil ? `The CAMS columns are the monthly inventories that ECMWF's forecast draws on, the mean for ${B.chem.camsemis.month_name}, the same every day of the month` +
+          (inv.nh3_agr ? `: CAMS-GLOB-ANT ${inv.nh3_agr.version} at 0.1 degree for ammonia from livestock and fertilized soils` : "") +
+          (inv.no_soil ? `${inv.nh3_agr ? ", and" : ":"} CAMS-GLOB-SOIL ${inv.no_soil.version} at 0.5 degree for soil NO, which ends in ${inv.no_soil.year}, so that year's ${B.chem.camsemis.month_name} stands in` : "") +
+          ". CAMS does not publish the hour-by-hour emissions its forecast applies, so a monthly mean beside a day's mean is the closest like-for-like comparison. " : "The CAMS emission inventory was not available for this build. ") +
+        "Neither model knows about a field fertilized yesterday. The soil state beside them comes from RRFS.";
     } else if (p.id === "particles" && cd.aerosol) {
       head = ["Target box", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
-      rows = d.targets.map((t) => { const a = cd.aerosol[t.key], r = (cd.nitrogen || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
-      sub = "Box mean, with the highest grid value in brackets, 8 m above the ground. A model fire is a 3 km grid cell where the RRFS burns at 5 MW or more.";
+      const pRows = (aer, nit) => d.targets.map((t) => { const a = (aer || {})[t.key], r = (nit || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
+      const pSub = (time) => `Box mean, with the highest grid value in brackets, 8 m above the ground${time ? `, at ${time}` : ""}. A model fire is a 3 km grid cell where the RRFS burns at 5 MW or more.`;
+      if (hourly.length > 1) useHours(hourly, midHour, "smoke, dust and particles", (fr) => [pSub(fr.time), pRows(fr.aerosol, fr.nitrogen)]);
+      else { rows = pRows(cd.aerosol, cd.nitrogen); sub = pSub(""); }
     } else if (p.id === "traj" && tview === "height") {
       shown = fig(`traj3d_d${day}`);
       const T3 = B.traj3d, bh = T3.back_hours, fh = T3.fwd_hours;
@@ -435,12 +459,7 @@ function productCard(d, list, prodKey, dayKey) {
         row(t, [`${r.back.n} (${r.nx} by ${r.ny})`, bundleText(r.back, true), `${r.back.inside} of ${r.back.n}`, bundleText(r.fwd, false), `${r.fwd.inside} of ${r.fwd.n}`]); });
       const gridSub = (time) => `Paths start from a grid of points about 60 km apart across each whole box and follow the ${g.series.label}. Arriving paths run ${bh} hours back from ${time}, and leaving paths run ${fh} hours on from the same time. A number after a direction is how many paths have their far end that way, so two directions in one box mean a wind shift across it. Air that was already over the box ${bh} hours before, or is still over it after ${fh} hours, is slow air in which the box's own emissions can build up. Distances are straight lines from each start point. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
       if (frames.length > 1) {
-        const start = Math.max(0, frames.findIndex((x) => x.h === (st.thour != null ? st.thour : g.hours[g.mid].h)));
-        subNode = el("p", { class: "sub" }, "");
-        bodyNode = el("tbody", {});
-        player = pathPlayer(frames, start, (fr) => { subNode.textContent = gridSub(fr.time); bodyNode.replaceChildren(...gridRows(fr.targets)); });
-        hint = `One map for every hour from ${frames[0].clock} to ${frames[frames.length - 1].clock}. Press Play or drag the slider to watch the paths change through the flight window.`;
-        rows = [true];
+        useHours(frames, g.hours[g.mid].h, "the paths", (fr) => [gridSub(fr.time), gridRows(fr.targets)]);
       } else {
         rows = gridRows(g.targets);
         sub = gridSub(g.time || td.arrive);
@@ -513,13 +532,16 @@ function chemistry() {
   if (sat) out.push(sat);
   out.push(el("section", { class: "card" }, el("h2", {}, "Where the chemistry comes from"),
     el("table", { class: "plain" }, el("tbody", {},
-      [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer.`],
+      [["Nitrogen species and emissions", `NASA GEOS-CF version 2, 0.25 degree, one 5-day forecast a day${cf ? ` (this page uses the ${cf.run} run)` : ""}. Read as small subsets from the NCCS data server. Near the surface means the lowest model layer. The nitrogen and particle maps are drawn for every hour of the flight window.`],
        ["Smoke, dust and fires", "NOAA RRFS and HRRR-Smoke at 3 km, same runs as the weather maps. They carry smoke and dust only, so the fine-particle panel uses GEOS-CF, which includes sulfate, nitrate, ammonium and organics."],
        ["Air paths", "Now on the Trajectories tab. Computed on this page's own code from RRFS, HRRR and GFS winds: from a grid of points across each whole box with one wind source, from the box centre with every wind source side by side, and with height from GFS winds on pressure levels. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place."],
        ["Satellite check", "TEMPO near-real-time level 3 columns (NASA and the Smithsonian Astrophysical Observatory) read from NASA's Earthdata GIS services, and Sentinel-5P TROPOMI near-real-time level 2 columns (ESA, Copernicus) read from the open data on AWS. Neither needs a login. TROPOMI pixels are kept when the quality value is above 0.75 for NO2 and 0.5 for formaldehyde; NASA has already removed poor TEMPO retrievals. The check shows the newest day that is complete in both, which is usually yesterday. Ammonia is the TROPESS retrieval from CrIS on NOAA-20 (NASA JPL, forward stream, summary product), downloaded from NASA GES DISC with an Earthdata login; those files arrive several days late, so the ammonia check pools the newest week there is."],
        ["ECMWF CAMS", B.cams && B.cams.status === "ok"
          ? `ECMWF's global composition forecast, 0.4 degree, runs at 00 and 12 UTC out to 5 days (this page uses the ${B.cams.run} run). It is the second opinion beside GEOS-CF under "Two models". It needs the project's Atmosphere Data Store key, which only the GitHub build holds.`
-         : "Not in this build. CAMS needs the project's Atmosphere Data Store key, which only the GitHub build holds."]]
+         : "Not in this build. CAMS needs the project's Atmosphere Data Store key, which only the GitHub build holds."],
+       ["ECMWF emissions", B.chem && B.chem.camsemis
+         ? `The CAMS global emission inventories (Copernicus), which are what ECMWF's forecast draws its emissions from: monthly maps of ammonia from livestock and fertilized soils and of NO from soils, shown under "Emissions in the models" for ${B.chem.camsemis.label}. CAMS does not publish the emissions its forecast applies hour by hour. Downloaded with the same key as CAMS.`
+         : "Not in this build. The CAMS emission inventories need the project's Atmosphere Data Store key, which only the GitHub build holds."]]
         .map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b)))))));
   return out;
 }

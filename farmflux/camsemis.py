@@ -7,6 +7,7 @@ briefing compares with GEOS-CF, for one month, and keeps only the lower 48.
 
     python -m farmflux.camsemis check                  # what the store offers, no download
     python -m farmflux.camsemis fetch [YYYYMM]         # farm ammonia and soil NO for that month
+    python -m farmflux.camsemis fetch-cycle YYYYMMDDHH # the month, or two, that a briefing from that cycle shows
     python -m farmflux.camsemis pack [YYYYMM]          # print the small file to the log as text
     python -m farmflux.camsemis unpack job.log         # read it back out of a saved log
 
@@ -281,9 +282,34 @@ def fetch(year: int, month: int, root: Path | None = None, keep_raw: bool = Fals
     if not save:
         print("camsemis: nothing downloaded")
         return None
+    meta["complete"] = len(meta["fields"]) == len(WANT)
     save["meta"] = np.array(json.dumps(meta))
     np.savez_compressed(out, **save)
     print(f"\nwrote {out}  {out.stat().st_size / 1e3:.0f} kB  {json.dumps(meta)}")
+    return out
+
+
+def complete(year: int, month: int, root: Path | None = None) -> bool:
+    """True when the month's file is on disk and holds every field in WANT."""
+    path = month_file(year, month, root)
+    if not path.exists():
+        return False
+    try:
+        fields = json.loads(str(np.load(path, allow_pickle=False)["meta"]))["fields"]
+    except Exception:  # noqa: BLE001
+        return False
+    return all(tag in fields for tag in WANT)
+
+
+def months_for(cycle: datetime) -> list[tuple[int, int]]:
+    """The months the briefing days of a cycle fall in: usually one, two at the turn of a month."""
+    from datetime import timedelta
+
+    out = []
+    for d in range(0, 6):
+        t = cycle + timedelta(days=d)
+        if (t.year, t.month) not in out:
+            out.append((t.year, t.month))
     return out
 
 
@@ -347,12 +373,18 @@ def main(argv: list[str]) -> int:
     cmd, rest = argv[0], argv[1:]
     if cmd == "check":
         return check()
-    if cmd == "fetch":
-        y, m = _ym(rest[0] if rest else None)
-        if month_file(y, m).exists():
-            print(f"camsemis: {month_file(y, m).name} is already on disk")
-            return 0
-        fetch(y, m)
+    if cmd in ("fetch", "fetch-cycle"):
+        if cmd == "fetch":
+            months = [_ym(rest[0] if rest else None)]
+        else:
+            if not rest or not re.fullmatch(r"\d{10}", rest[0]):
+                raise SystemExit("cycle must be YYYYMMDDHH")
+            months = months_for(datetime.strptime(rest[0], "%Y%m%d%H").replace(tzinfo=timezone.utc))
+        for y, m in months:
+            if complete(y, m):
+                print(f"camsemis: {month_file(y, m).name} is already on disk")
+            else:
+                fetch(y, m)
         return 0
     if cmd == "pack":
         y, m = _ym(rest[0] if rest else None)

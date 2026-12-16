@@ -94,17 +94,20 @@ const sides = {
     y = sideTable(s, y, "PM2.5, µg/m³", dom.targets.map((t) => ({ key: t.key, cell: tintCell("pm", (n[t.key] || {}).pm25) })));
     if (y + 0.9 <= 6.9) s.addText("Smoke is the highest value in the box (RRFS). PM2.5 is the box mean (GEOS-CF).", { x: 11.2, y, w: W - MX - 11.2, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Particle key" });
   },
-  // wider tables for the two-panel figures, placed in the space to their right
+  // emissions in the two models: one small table per species, in the space to the right of the four maps
   emission: (dom, day) => (s, pos) => {
-    const n = nitro(dom, day), x = pos.x + pos.w + 0.4, w = W - MX - x, cw = (w - 0.62) / 3;
-    const body = [[headCell("Box", "left"), headCell("NH3 from farms"), headCell("NO from soils"), headCell("Soil state, draft")]];
-    for (const t of dom.targets) {
-      const r = n[t.key] || {}, c = (dom.table[t.key] || {})[String(day)];
-      body.push([keyCell(t), tintCell("enh3", r.e_nh3, r0(r.e_nh3)), tintCell("eno", r.e_no, f1(r.e_no)), plainCell(c && c.S.label ? c.S.label : "–")]);
+    const e = chemDay(dom, day).emission || {};
+    const x = pos.x + pos.w + 0.35, w = W - MX - x, cw = (w - 0.62) / 2;
+    const small = (t, al) => { const c = headCell(t, al); c.options.fontSize = 10; return c; };
+    let y = 1.25;
+    for (const [kind, name, head, fmt] of [["enh3", "e_nh3", "Farm NH3", r0], ["eno", "e_no", "Soil NO", f1]]) {
+      const body = [[small(head, "left"), small("GEOS-CF"), small("CAMS")]];
+      for (const t of dom.targets) { const r = e[t.key] || {}; body.push([keyCell(t), tintCell(kind, r[name + "_day"], r[name + "_day"] == null ? "–" : fmt(r[name + "_day"])), tintCell(kind, r[name + "_cams"], r[name + "_cams"] == null ? "–" : fmt(r[name + "_cams"]))]); }
+      s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.targets.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Emissions in two models: ${head}` });
+      y += 0.42 + dom.targets.length * 0.3 + 0.16;
     }
-    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Emissions by target" });
-    s.addText("Box means in ng per m² per s. These are the emissions GEOS-CF applies: an inventory with a seasonal cycle for ammonia and a soil model for NO. They are not measurements. The soil state is the S column of the weather table, from RRFS.",
-      { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.0, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Emission notes" });
+    if (y + 0.75 <= 6.9) s.addText("Box means, ng per m² per s. GEOS-CF: mean of the day. CAMS: its inventory, mean of the month. Not measurements.",
+      { x, y, w, h: 0.75, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Emission key" });
   },
   // GEOS-CF beside CAMS, one small table per species
   cams: (dom, day) => (s, pos) => {
@@ -215,7 +218,7 @@ function particleTitle(dom, day, lead) {
   const fig = (dom, id, day) => F(dom, `${id}_d${day}`);
   if (fig(mw, "nitrogen", 1)) await figureSlide("Day 1", fig(mw, "nitrogen", 1), { title: nitrogenTitle(mw, 1, "Day 1"), side: sides.nitrogen(mw, 1), caption: "" });
   if (fig(mw, "cams", 1)) await figureSlide("Day 1", fig(mw, "cams", 1), { title: camsTitle(mw, 1, "Day 1"), side: sides.cams(mw, 1), caption: "", figW: 9.7 });
-  if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: the emissions behind the forecast", side: sides.emission(mw, 1), caption: "", figW: 6.9 });
+  if (fig(mw, "emission", 1)) await figureSlide("Day 1", fig(mw, "emission", 1), { title: "Day 1: the emissions behind the two forecasts", side: sides.emission(mw, 1), caption: "", figW: 9.7 });
   if (fig(mw, "trajgrid", 1)) await figureSlide("Day 1", fig(mw, "trajgrid", 1), { title: "Day 1: where the air comes from and goes", side: sides.trajGrid(mw, 1), caption: "", figW: 7.2 });
   else if (fig(mw, "traj", 1)) await figureSlide("Day 1", fig(mw, "traj", 1), { title: "Day 1: where the air comes from and goes", side: sides.traj(mw, 1), caption: "", figW: 7.2 });
   if (fig(mw, "particles", 1)) await figureSlide("Day 1", fig(mw, "particles", 1), { title: particleTitle(mw, 1, "Day 1"), side: sides.particles(mw, 1), caption: "" });
@@ -249,7 +252,7 @@ function particleTitle(dom, day, lead) {
   };
   card(MX, "Sources", [
     `Nitrogen species and emissions: NASA GEOS-CF version 2 at 0.25 degree, one 5-day forecast a day${cf ? ` (this deck uses the ${cf.run} run)` : ""}.`,
-    ...(cams ? [`Second opinion on ammonia and NOx: ECMWF CAMS at 0.4 degree, ${cams.run} run.`] : []),
+    ...(cams ? [`Second opinion on ammonia and NOx: ECMWF CAMS at 0.4 degree, ${cams.run} run.` + (brief.chem.camsemis ? " Its emissions are shown from the monthly CAMS-GLOB inventories." : "")] : []),
     "Smoke, dust and fires: NOAA RRFS and HRRR-Smoke at 3 km, the same runs as the weather briefing.",
     "Fine particles from all sources: GEOS-CF, because the NOAA 3 km models carry smoke and dust only.",
     "Air paths: computed by this project's own code from RRFS, HRRR and GFS winds.",

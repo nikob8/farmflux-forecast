@@ -52,6 +52,19 @@ jobs:
           python -m farmflux.cams fetch-cycle "$CYCLE" || echo "CAMS download failed, continuing"
           # the few CAMS fields the satellite check compares with TEMPO and TROPOMI
           python -m farmflux.satcheck fetch-cams || echo "CAMS download for the satellite check failed, continuing"
+      # The emissions behind the ECMWF model: monthly inventories from the same store. The ammonia file is 665 MB
+      # for a year and changes rarely, so the small lower-48 copy of the month is kept between builds.
+      - name: Month of the emission inventory
+        run: echo "EMIS_MONTH=$(date -u -d "${CYCLE:0:8} +1 day" +%Y%m)" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: data/camsemis
+          key: camsemis-v1-${{ env.EMIS_MONTH }}-${{ github.run_id }}
+          restore-keys: camsemis-v1-${{ env.EMIS_MONTH }}-
+      - name: Download the CAMS emission inventory
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+        run: python -m farmflux.camsemis fetch-cycle "$CYCLE" || echo "CAMS emission inventory failed, continuing"
       # The only step that sees the Earthdata token. It downloads the newest week of TROPESS ammonia soundings
       # and the CAMS ammonia columns for those days. Without the secrets it prints a note and the check is left out.
       # The CAMS store can be slow for days this old: after 8 minutes the build goes on without CAMS in this check.
