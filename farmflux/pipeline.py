@@ -63,6 +63,30 @@ def second_pass(key: str, cyc: datetime, hours, dom_keys, status: list[str], bud
     return [f"{key} f{h:03d} " + ("ERROR still refused after a second pass" if h in left else "ok") for h in hours]
 
 
+def wait_for_run(key: str, cycle: datetime, last_fh: int, first_fh: int,
+                 most_min: float = 30, every_s: float = 60) -> bool:
+    """Give a run that is still arriving time to finish.
+
+    True when the file for ``last_fh`` is on the server, at once or after waiting. A run whose file
+    for ``first_fh`` is not there has not started to arrive, so there is nothing to wait for: False
+    at once. False also when ``most_min`` minutes pass, and the download then reports what is missing.
+    """
+    model = fetch.MODELS[key]
+    if fetch.exists(model.idx_url(cycle, last_fh)):
+        return True
+    if not fetch.exists(model.idx_url(cycle, first_fh)):
+        return False
+    print(f"[{key}] the {cycle:%HZ} run is still arriving, waiting up to {most_min:g} minutes for hour {last_fh}", flush=True)
+    start = time.monotonic()
+    while time.monotonic() - start < most_min * 60:
+        time.sleep(every_s)
+        if fetch.exists(model.idx_url(cycle, last_fh)):
+            print(f"[{key}] hour {last_fh} arrived after {(time.monotonic() - start) / 60:.0f} minutes", flush=True)
+            return True
+    print(f"[{key}] hour {last_fh} did not arrive in {most_min:g} minutes, going on without it", flush=True)
+    return False
+
+
 def fetch_all(cycle: datetime, workers: int = 4) -> dict:
     man = {"cycle": cycle.strftime("%Y-%m-%d %HZ"), "models": {}}
 
@@ -94,8 +118,10 @@ def fetch_all(cycle: datetime, workers: int = 4) -> dict:
                                 workers=workers, tag=f"_{m}", member=m, verbose=False)
     note("hrrrcast", cycle, hrs, st)
 
-    # Global models every 6 h out to a week
+    # Global models every 6 h out to a week. The 12Z GFS finishes arriving near 16:20 UTC: a build
+    # started while it is still arriving waits for it, instead of drawing a week with holes in it.
     hrs6 = list(range(6, 169, 6))
+    wait_for_run("gfs", cycle, last_fh=hrs6[-1], first_fh=hrs6[0])
     note("gfs", cycle, hrs6, fetch.fetch_model("gfs", cycle, hrs6, GLOBAL_DOMS, workers=workers))
 
     # ECMWF's 12Z run reaches the open-data bucket near 19:45 UTC, after an afternoon briefing is built.
