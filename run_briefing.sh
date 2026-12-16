@@ -11,6 +11,8 @@ OUT="out/${CYCLE}"
 
 "$PY" -m farmflux.pipeline "$CYCLE"          # 1. download and crop model data into data/
 "$PY" -m farmflux.build "$CYCLE" "$OUT"      # 2. draft table, figures, brief.json
+# 2b. the weather maps for every hour of the flight window, for the hour slider on the Maps tab
+"$PY" -m farmflux.wxhours "$CYCLE" "$OUT" || echo "hourly weather maps failed, continuing"
 # 3. current conditions and icing. These add to brief.json; a failure here must not stop the briefing.
 "$PY" -m farmflux.current "$OUT" ${AT:+--at "$AT"} || echo "current conditions step failed, continuing"
 "$PY" -m farmflux.icing "$CYCLE" "$OUT" ${AT:+--at "$AT"} || echo "icing step failed, continuing"

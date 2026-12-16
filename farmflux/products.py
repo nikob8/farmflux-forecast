@@ -228,9 +228,10 @@ def soil(run: Run, cycle, out: Path):
 
 
 # --------------------------------------------------------- model agreement
-def compare(runs: list[Run], refs: Run | None, eas: Run | None, cycle, day: int, out: Path):
+def compare(runs: list[Run], refs: Run | None, eas: Run | None, cycle, day: int, out: Path, t=None):
+    """Each model at one time, side by side. ``t`` defaults to the middle panel hour of the day."""
     dom = runs[0].dom
-    t = panel_times(cycle, dom, day)[1]
+    t = t or panel_times(cycle, dom, day)[1]
     n = len(runs) + (1 if refs is not None else 0)
     L = M.Layout(dom, n)
     for ax, run in zip(L.axes, runs):

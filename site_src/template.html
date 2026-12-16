@@ -155,6 +155,7 @@ const CAT = ["favorable", "marginal", "unfavorable"];
 const S_SHORT = { frozen: "frozen", thawing: "thaw", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
 const MODEL = { rrfs: "RRFS", hrrr: "HRRR", refs: "REFS", refs_eas: "REFS", hrrrcast: "HRRR-Cast (AI)", gfs: "GFS", ifs: "ECMWF IFS", aifs: "ECMWF AIFS (AI)", aigfs: "AIGFS (AI)" };
 const PRODUCTS = [
+  { id: "wx", name: "Hour by hour", perDay: true },
   { id: "clouds", name: "Cloud and precipitation", perDay: true }, { id: "ceiling", name: "Ceilings", perDay: true },
   { id: "pbl", name: "Boundary layer and wind", perDay: true }, { id: "refs", name: "Ensemble chances", perDay: true },
   { id: "icing", name: "Icing by altitude", perDay: true },
@@ -164,7 +165,7 @@ const PRODUCTS = [
   { id: "soil", name: "Soil", note: "One figure: soil temperature on Day 1 and Day 3, soil moisture on Day 1, and the precipitation before Day 3." },
 ];
 let B = null;
-const st = { dom: "midwest", product: "clouds", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field", noaa: null };
+const st = { dom: "midwest", product: "wx", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field", noaa: null };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
 const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour, tday: st.tday, nh3view: st.nh3view, noaa: st.noaa })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
@@ -268,17 +269,56 @@ function detail() {
     rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Precip, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
 }
 
+// maps drawn for every hour of the flight window: where a product has them, the card plays through them
+const WXHOURS = {
+  wx: { title: (l) => `Cloud, ceiling and wind hour by hour, ${l}`, what: "the weather change",
+    head: ["Target box", "Precipitation, % of box", "Low cloud, %", "Ceiling under 3,000 ft, % of box", "Ceiling under 5,000 ft, % of box", "Wind, m/s", "From", "Gusts, m/s", "Boundary layer, m", "Temperature, °C"],
+    cells: (r) => [r0(r.rain_share), r0(r.lcc), r0(r.ceil3), r0(r.ceil5), f1(r.ws), compass(r.wd) || "–", r0(r.gust), r0(r.hpbl), f1(r.t2m)],
+    sub: (fr, rec) => `Means over each target box for ${fr.time}, from ${rec.model}. Precipitation and ceilings are the share of the box they cover. The three-times figures of each field are under the next three buttons.` },
+  refs: { title: (l) => `Ensemble chance of precipitation and low ceilings, ${l}`, what: "the chances change",
+    head: ["Target box", "Chance of precipitation in the hour, %", "Chance of a ceiling under 3,000 ft, %", "Chance of a ceiling under 6,000 ft, %"],
+    cells: (r) => [r0(r.p_rain), r0(r.p_ceil3k), r0(r.p_ceil6k)],
+    sub: (fr) => `Mean chance over each target box for ${fr.time}, from the REFS ensemble.` },
+  icing: { title: (l) => `Where icing is possible by altitude, ${l}`, what: "the icing layers change",
+    head: () => ["Target box", ...((B.icing && B.icing.layers) || [])],
+    cells: (rows) => rows.map((x) => (x.share == null ? "–" : `${r0(x.share)}%`)),
+    sub: (fr) => `Share of each target box with at least 0.05 g/m³ of supercooled liquid water in the layer, for ${fr.time}. A dash means the ground is above the layer. Worked out from RRFS, not an official icing forecast.` },
+  compare_d1: { title: (l) => `Do the models agree? ${l}`, what: "the models differ" },
+};
 function maps() {
   const d = dom();
   const p = PRODUCTS.find((x) => x.id === st.product) || PRODUCTS[0];
   const id = p.perDay ? `${p.id}_d${st.day}` : p.id;
   const days = d.days.slice(0, 3).map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !p.perDay || !fig(`${p.id}_d${x.day}`) }));
-  return [el("section", { class: "card" },
-    el("h2", {}, (fig(id) || {}).title || p.name),
+  const W = (B.wxhours && B.wxhours.domains[d.key]) || {}, day = p.perDay ? st.day : 1, H = WXHOURS[p.id];
+  const rec = p.id === "wx" ? (W.wx || {})[day] : p.id === "refs" ? (W.refs || {})[day] : p.id === "compare_d1" ? (W.compare || {})[1]
+    : p.id === "icing" ? B.icing && B.icing.domains[d.key] && B.icing.domains[d.key].days[day] : null;
+  const frames = ((rec && rec.hours) || []).filter((x) => fig(x.fig));
+  const top = (title, note) => [el("h2", {}, title),
     el("div", { class: "row" }, seg(PRODUCTS, p.id, (v) => { st.product = v; save(); render(); }, "Product")),
-    el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"),
-      el("span", { class: "sub" }, p.perDay ? "Left and right arrow keys change the day." : p.note || "")),
-    figure(fig(id)))];
+    el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"), el("span", { class: "sub" }, note))];
+  if (!H || frames.length < 2)
+    return [el("section", { class: "card" }, ...top((fig(id) || {}).title || p.name, p.perDay ? "Left and right arrow keys change the day." : p.note || ""), figure(fig(id)))];
+  const at = (h) => frames.findIndex((x) => x.h === h), mid = frames[Math.min(rec.mid || 0, frames.length - 1)].h;
+  const start = Math.max(0, st.thour != null && at(st.thour) >= 0 ? at(st.thour) : at(mid));
+  const subNode = el("p", { class: "sub" }, ""), bodyNode = el("tbody", {});
+  const numbers = (fr) => fr.boxes || fr.targets;
+  const player = pathPlayer(frames, start, (fr) => {
+    if (!H.cells) return;
+    subNode.textContent = H.sub(fr, rec);
+    bodyNode.replaceChildren(...d.targets.map((t) => { const r = (numbers(fr) || {})[t.key];
+      return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...(r ? H.cells(r) : []).map((c) => el("td", {}, c))); }));
+  });
+  const head = typeof H.head === "function" ? H.head() : H.head;
+  const label = (d.days.find((x) => x.day === day) || {}).label || "";
+  return [el("section", { class: "card" },
+    ...top(H.title(label), p.perDay ? "Left and right arrow keys change the day." : p.note || ""),
+    el("p", { class: "sub" }, `One map for every hour from ${frames[0].clock} to ${frames[frames.length - 1].clock}. Press Play or drag the slider to watch ${H.what} through the flight window.`),
+    player,
+    H.cells ? subNode : null,
+    H.cells ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), bodyNode)) : null,
+    p.id === "refs" && fig(id) ? el("h3", {}, "Peak over the whole flight window") : null,
+    p.id === "refs" && fig(id) ? figure(fig(id)) : null)];
 }
 // ---- chemistry: nitrogen species, emissions, smoke and dust, air paths
 const CHEM = [{ id: "nitrogen", name: "Nitrogen species" }, { id: "cams", name: "Two models" }, { id: "emission", name: "Emissions" },
@@ -430,15 +470,19 @@ function productCard(d, list, prodKey, dayKey) {
     };
     const midHour = cd.hours && cd.hours[cd.mid] ? cd.hours[cd.mid].h : null;
     if (p.id === "nitrogen" && cd.nitrogen) {
-      head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
-      const nRows = (nit) => d.targets.map((t) => { const r = (nit || {})[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
-      const nSub = (time) => `Box mean, with the highest grid value in brackets, for ${time} and the hour after. Columns are in 10¹⁵ molecules per cm².`;
+      const hasPbl = [cd.nitrogen, ...hourly.map((x) => x.nitrogen)].some((n) => n && Object.values(n).some((r) => r && r.pbl != null));
+      head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³", ...(hasPbl ? ["Mixing layer, m"] : [])];
+      const nRows = (nit) => d.targets.map((t) => { const r = (nit || {})[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an"), ...(hasPbl ? [r && r.pbl != null ? r0(r.pbl) : "–"] : [])]); });
+      const nSub = (time) => `Box mean, with the highest grid value in brackets, for ${time} and the hour after. Columns are in 10¹⁵ molecules per cm².` +
+        (hasPbl ? " Mixing layer is GEOS-CF's own boundary layer height, as a box mean. When it is shallow, in the morning and toward sunset, the same emissions give higher values near the ground while the column changes little." : "");
       if (hourly.length > 1) useHours(hourly, midHour, "the nitrogen species", (fr) => [nSub(fr.time), nRows(fr.nitrogen)]);
       else { rows = nRows(cd.nitrogen); sub = nSub(cd.nitrogen_time); }
     } else if (p.id === "cams" && cm && cm.days[day]) {
       const rec = cm.days[day], pair = (fr, t, k, kind) => [(fr.geoscf || {})[t.key], fr.cams[t.key]].map((r) => el("td", { class: "v", style: tint(kind, r && r[k]) }, r && r[k] != null ? f1(r[k]) : "–"));
-      head = ["Target box", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS"];
-      const cRows = (fr) => d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(fr, t, "nh3", "nh3"), ...pair(fr, t, "nox", "nox"), ...pair(fr, t, "nh3_col", "col")));
+      const cPbl = [rec, ...(rec.hours || [])].some((x) => x.geoscf && Object.values(x.geoscf).some((r) => r && r.pbl != null));
+      head = ["Target box", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS", ...(cPbl ? ["Mixing layer, m: GEOS-CF"] : [])];
+      const cRows = (fr) => d.targets.map((t) => { const g = (fr.geoscf || {})[t.key];
+        return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(fr, t, "nh3", "nh3"), ...pair(fr, t, "nox", "nox"), ...pair(fr, t, "nh3_col", "col"), ...(cPbl ? [el("td", { class: "v" }, g && g.pbl != null ? r0(g.pbl) : "–")] : [])); });
       const cSub = (fr) => `Box means for ${fr.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment.` +
         (fr.geoscf ? "" : ` NASA's newest GEOS-CF forecast${B.chem && B.chem.geoscf && B.chem.geoscf.run ? ` (${B.chem.geoscf.run} run)` : ""} does not reach this hour, so only CAMS is shown here.`) +
         (fr.cams_step ? (fr.between ? ` CAMS gives these fields every 3 hours, so this hour is filled in between its ${fr.cams_step} steps.` : ` This hour is CAMS's own ${fr.cams_step} step.`) : "") +

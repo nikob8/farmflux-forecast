@@ -15,7 +15,9 @@ Two sources, kept apart on purpose:
 from __future__ import annotations
 
 import json
+import os
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -23,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from . import fetch, maps as M, style as S
-from .config import BRIEF_DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
+from .config import BRIEF_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 from .sources import MODELS
 
 NOMADS_IFI = ("https://nomads.ncep.noaa.gov/pub/data/nccf/com/dafs/prod/dafs.{c:%Y%m%d}/"
@@ -256,6 +258,32 @@ def rrfs_numbers(grid: Grid, slw: list) -> dict:
 
 
 # ---------------------------------------------------------------------- main
+def _pool(fn, jobs: list, workers: int | None = None) -> list:
+    workers = workers or max(1, min(4, os.cpu_count() or 1))
+    if workers == 1 or len(jobs) < 3:
+        return [fn(j) for j in jobs]
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(fn, jobs))
+
+
+def _prefetch(job) -> tuple:
+    """Download and reduce one forecast hour in a worker process: (hour, None) or (hour, what went wrong)."""
+    cycle, fh = job
+    try:
+        ok = rrfs_layers(cycle, fh, {d.key: _grid(d) for d in BRIEF_DOMAINS})
+    except Exception as e:  # noqa: BLE001
+        return fh, f"{type(e).__name__}: {e}"[:160]
+    return fh, None if ok else "not on the server"
+
+
+def _frame(job) -> str:
+    """Draw one hourly map in a worker process, from the reduced files on disk."""
+    key, cycle, fh, valid, out = job
+    S.setup()
+    lay = rrfs_layers(cycle, fh, {d.key: _grid(d) for d in BRIEF_DOMAINS})
+    return str(rrfs_figure(_grid(DOMAINS[key]), lay[key], valid, Path(out)))
+
+
 def _flight_day_valid(dom: Domain, at: datetime) -> datetime:
     """Middle of the next flight window the hourly forecast can reach (today's if it is at least an
     hour away, else tomorrow's if it is within 17 hours), otherwise the next full hour."""
@@ -305,34 +333,60 @@ def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)
                                             "run": c.strftime("%Y-%m-%dT%H:%MZ"), "targets": ifi_numbers(grids[dom.key], lay)}
         print(f"icing {dom.key}: official forecast from {c:%HZ} valid {valid:%HZ %d %b}", flush=True)
 
-    # ---- briefing days: RRFS supercooled water at the middle of the flight window
+    # ---- briefing days: RRFS supercooled water for every hour of the flight window
+    hours = list(range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1))
+    mid_h = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
+    want = {}
     for day in days:
         for dom in BRIEF_DOMAINS:
-            valid = local_to_utc(dom, day_date(cycle, dom, day), (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2)
-            fh = int(round((valid - cycle).total_seconds() / 3600))
-            if not 1 <= fh <= 84:
+            d = day_date(cycle, dom, day)
+            rows = [(h, local_to_utc(dom, d, h)) for h in hours]
+            want[(day, dom.key)] = [(h, v, int(round((v - cycle).total_seconds() / 3600))) for h, v in rows]
+    fhs = sorted({fh for rows in want.values() for h, _, fh in rows if 1 <= fh <= 84},
+                 key=lambda fh: (not any(fh == f and h == mid_h for rows in want.values() for h, _, f in rows), fh))
+    got = dict(_pool(_prefetch, [(cycle, fh) for fh in fhs], workers=3))       # the 1 pm hours first
+    bad = sorted(fh for fh, err in got.items() if err)
+    if bad:
+        print(f"icing: no RRFS pressure-level data for hours {bad} ({got[bad[0]]})", flush=True)
+    jobs = []
+    for day in days:
+        for dom in BRIEF_DOMAINS:
+            info = brief["domains"][dom.key]
+            if day > len(info["days"]):
                 continue
-            try:
-                lay = rrfs_layers(cycle, fh, grids)
-            except Exception as e:  # noqa: BLE001
-                print(f"icing day {day}: RRFS pressure levels failed ({type(e).__name__}: {e})")
-                lay = None
-            if not lay:
+            label = info["days"][day - 1]["label"]
+            source = f"RRFS {cycle:%HZ %-d %b} run, cloud and rain water below freezing"
+            note = "Worked out from RRFS, not an official icing forecast. Altitudes are above sea level."
+            frames = []
+            for h, valid, fh in want[(day, dom.key)]:
+                if not 1 <= fh <= 84 or got.get(fh):
+                    continue
+                lay = rrfs_layers(cycle, fh, grids)                              # from the files the workers left
+                if not lay:
+                    continue
+                fid = f"icing_d{day}_h{h:02d}"
+                clock = fmt_local(dom, valid, with_day=False)
+                jobs.append((dom.key, cycle, fh, valid, str(out / dom.key / f"{fid}.png")))
+                info["figures"].append({"id": fid, "group": "Maps by hour", "source": source, "note": note,
+                                        "title": f"Where icing is possible by altitude, {label}, {clock}",
+                                        "file": f"{dom.key}/{fid}.png"})
+                frames.append({"h": h, "clock": clock, "time": fmt_local(dom, valid), "fig": fid,
+                               "valid": valid.strftime("%Y-%m-%dT%H:%MZ"), "targets": rrfs_numbers(grids[dom.key], lay[dom.key])})
+            if not frames:
                 print(f"icing day {day} {dom.key}: no RRFS pressure-level data")
                 continue
-            p = rrfs_figure(grids[dom.key], lay[dom.key], valid, out / dom.key / f"icing_d{day}.png")
-            info = brief["domains"][dom.key]
-            label = info["days"][day - 1]["label"]
+            m = min(range(len(frames)), key=lambda k: abs(frames[k]["h"] - mid_h))
+            mid = frames[m]
+            # the day's own figure is the hour nearest the middle of the window, as before
             fig = {"id": f"icing_d{day}", "group": f"Day {day}", "title": f"Where icing is possible by altitude, {label}",
-                   "source": f"RRFS {cycle:%HZ %-d %b} run, cloud and rain water below freezing",
-                   "note": "Worked out from RRFS, not an official icing forecast. Altitudes are above sea level.",
-                   "file": f"{dom.key}/{p.name}"}
+                   "source": source, "note": note, "file": f"{dom.key}/{mid['fig']}.png"}
             k = max([i for i, f in enumerate(info["figures"]) if f.get("group") == f"Day {day}"], default=len(info["figures"]) - 1)
             info["figures"].insert(k + 1, fig)
-            block["domains"][dom.key]["days"][str(day)] = {"valid": valid.strftime("%Y-%m-%dT%H:%MZ"),
-                                                           "label": fmt_local(dom, valid),
-                                                           "targets": rrfs_numbers(grids[dom.key], lay[dom.key])}
+            block["domains"][dom.key]["days"][str(day)] = {"valid": mid["valid"], "label": mid["time"], "targets": mid["targets"],
+                                                           "hours": frames, "mid": m}
         print(f"icing day {day}: done", flush=True)
+    _pool(_frame, jobs)
+    print(f"icing: {len(jobs)} hourly maps drawn", flush=True)
     brief["icing"] = block
     brief_file.write_text(json.dumps(brief, indent=1))
     return block

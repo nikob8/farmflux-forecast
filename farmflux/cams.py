@@ -538,7 +538,7 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
     # missing is asked for here, once, and after that only the cache is read.
     if t0 is not None:
         at = [t + timedelta(minutes=30) for t in times.values()]
-        got = C.cf_prefetch({"chm": at, "xgc": at}, t0, nt)
+        got = C.cf_prefetch({"chm": at, "xgc": at, "met": at}, t0, nt)
         print("cams: GEOS-CF hours on disk: " + ", ".join(f"{k} {a} of {b}" for k, (a, b) in got.items()), flush=True)
     jobs = []
     for day in days:
@@ -568,7 +568,7 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
                 if low:                                   # an hour filled in from a step near sunrise, sunset or dark
                     fr["low_sun"] = " and ".join(f"{t:%HZ}" for t in low)
                 if cf:
-                    fr["geoscf"] = {k: {n: v[n] for n in ("nh3", "nox", "nh3_col") if n in v}
+                    fr["geoscf"] = {k: {n: v[n] for n in ("nh3", "nox", "nh3_col", "pbl") if n in v}
                                     for k, v in C.cf_numbers(dom, cf).items()}
                 frames.append(fr)
             if not frames:

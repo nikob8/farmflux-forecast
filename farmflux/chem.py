@@ -33,6 +33,7 @@ COLLS = {
     "chm": ("chm_tavg_1hr_glo_L1440x721_slv", ("nh3", "no", "no2", "hno3", "pm25_rh35", "pm25nh4_rh35", "pm25nit_rh35")),
     "xgc": ("xgc_tavg_1hr_glo_L1440x721_slv", ("tropcol_nh3", "tropcol_no2")),
     "ems": ("ems_tavg_1hr_glo_L1440x721_slv", ("emis_nh3_agr", "emis_no_soil")),
+    "met": ("met_tavg_1hr_glo_L1440x721_slv", ("zpbl",)),      # the model's own mixing layer height
 }
 BOX = (-127.0, -84.0, 26.0, 51.0)            # west, east, south, north: both regions in one request
 CF_DIR = fetch.DATA / "geoscf"
@@ -224,6 +225,11 @@ def cf_fields(valid: datetime, t0: datetime, nt: int, cached_only: bool = False)
         out["pm_an"] = c["pm25nh4_rh35"] + c["pm25nit_rh35"]
     if "tropcol_nh3" in x:
         out["nh3_col"], out["no2_col"] = x["tropcol_nh3"], x["tropcol_no2"]
+    # Mixing layer height, for the tables only. Near-surface values rise when it is shallow (morning,
+    # and from mid afternoon in winter) with no more gas in the column, so the table shows it beside them.
+    m = cf_fetch("met", valid, t0, nt, cached_only=True)
+    if m and "zpbl" in m and m["zpbl"].shape == c["nh3"].shape:
+        out["pbl"] = m["zpbl"]
     return out
 
 
@@ -419,7 +425,7 @@ def cf_numbers(dom: Domain, f: dict) -> dict:
     for t in dom.targets:
         m = _box(grid, t)
         row = {}
-        for k in ("nh3", "nox", "hno3", "nh3_col", "no2_col", "pm25", "pm_an"):
+        for k in ("nh3", "nox", "hno3", "nh3_col", "no2_col", "pm25", "pm_an", "pbl"):
             if k in f and m.any():
                 a = f[k][np.ix_(j, i)][m]
                 row[k] = float(np.nanmean(a))
@@ -521,7 +527,7 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4)) -> dict:
     if t0 is not None:
         frames_at = [t + timedelta(minutes=30) for t in when.values()]
         emis_at = [v for day, dom in plan for v in emission_times(dom, day_date(cycle, dom, day), t0, nt)]
-        got = cf_prefetch({"chm": frames_at, "xgc": frames_at, "ems": emis_at}, t0, nt)
+        got = cf_prefetch({"chm": frames_at, "xgc": frames_at, "met": frames_at, "ems": emis_at}, t0, nt)
         print("chem: GEOS-CF hours on disk: " + ", ".join(f"{k} {a} of {b}" for k, (a, b) in got.items()), flush=True)
     fhs = sorted({int(round((t - cycle).total_seconds() / 3600)) for (day, _, _), t in when.items() if day <= 3})
     aer_jobs = [("rrfs", cycle, fh) for fh in fhs if 1 <= fh <= 84] + [("hrrr", cycle, fh) for fh in fhs if 1 <= fh <= 48]
