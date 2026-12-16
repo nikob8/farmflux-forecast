@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import sys
 import os
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -77,7 +78,10 @@ FIRE = "#e0312a"
 # ------------------------------------------------------------ GEOS-CF access
 def _dap_arrays(payload: bytes) -> dict:
     """Arrays from a DAP2 binary answer: {name: ndarray}. Handles plain arrays inside structures."""
-    cut = payload.index(b"Data:\n")
+    cut = payload.find(b"Data:\n")
+    if cut < 0:                                     # the server answered with a message instead of data
+        said = " ".join(re.sub(r"<[^>]+>", " ", payload[:600].decode("latin-1", "replace")).split())
+        raise ValueError(f"the server sent no data: {said[:160]!r}")
     dds, raw = payload[:cut].decode("latin-1"), payload[cut + 6:]
     out, pos = {}, 0
     for kind, name, dims in re.findall(r"(Float32|Float64)\s+(\w+)((?:\[[^\]]+\])+);", dds):
@@ -158,40 +162,60 @@ def cf_fetch(key: str, valid: datetime, t0: datetime, nt: int, cached_only: bool
     return _cf_save(key, t0, idx, _cf_request(key, idx, idx), 0)
 
 
+CF_WAITS = (30, 90, 180)        # seconds between tries when a collection stops answering
+_sleep = time.sleep
+
+
 def cf_prefetch(want: dict, t0: datetime, nt: int, most: int = 4) -> dict:
     """Download many hours ahead of use. ``want`` maps a collection key to the valid times needed.
 
     NASA's server takes a few seconds for every hour of every collection, however the hours are asked
     for, and drops an answer that takes longer than about a minute. So the hours go out in short runs
     of neighbouring hours (at most ``most``), one collection per thread, each thread on one connection.
-    A collection that fails stops there: the hours it did not get are simply not on disk.
+    A collection that fails is asked again for its missing hours after 30, 90 and 180 s, then it
+    stops there: the hours it did not get are simply not on disk.
     Returns {key: (hours now on disk, hours wanted)}."""
     def one(key: str) -> tuple:
         idx = sorted({k for k in (_cf_index(v, t0) for v in want[key]) if 0 <= k < nt})
-        runs: list[list[int]] = []
-        for k in idx:
-            if _cf_cache(key, t0, k).exists():
-                continue
-            if runs and k == runs[-1][1] + 1 and k - runs[-1][0] < most:
-                runs[-1][1] = k
-            else:
-                runs.append([k, k])
-        try:
-            for a, b in runs:
-                try:
-                    got = _cf_request(key, a, b)
-                except FileNotFoundError:
-                    raise
-                except Exception:  # noqa: BLE001  a run that took too long: once more, an hour at a time
-                    if a == b:
-                        raise
-                    for k in range(a, b + 1):
-                        _cf_save(key, t0, k, _cf_request(key, k, k), 0)
+
+        def runs_left() -> list[list[int]]:
+            runs: list[list[int]] = []
+            for k in idx:
+                if _cf_cache(key, t0, k).exists():
                     continue
-                for k in range(a, b + 1):
-                    _cf_save(key, t0, k, got, k - a)
-        except Exception as e:  # noqa: BLE001
-            print(f"chem: GEOS-CF {key} stopped answering ({type(e).__name__}: {str(e)[:200]})", flush=True)
+                if runs and k == runs[-1][1] + 1 and k - runs[-1][0] < most:
+                    runs[-1][1] = k
+                else:
+                    runs.append([k, k])
+            return runs
+
+        for tries in range(len(CF_WAITS) + 1):
+            try:
+                for a, b in runs_left():
+                    try:
+                        got = _cf_request(key, a, b)
+                    except FileNotFoundError:
+                        raise
+                    except Exception:  # noqa: BLE001  a run that took too long: once more, an hour at a time
+                        if a == b:
+                            raise
+                        for k in range(a, b + 1):
+                            _cf_save(key, t0, k, _cf_request(key, k, k), 0)
+                        continue
+                    for k in range(a, b + 1):
+                        _cf_save(key, t0, k, got, k - a)
+                break
+            except Exception as e:  # noqa: BLE001
+                why = f"{type(e).__name__}: {str(e)[:200]}"
+                if isinstance(e, FileNotFoundError) or tries == len(CF_WAITS):
+                    print(f"chem: GEOS-CF {key} stopped answering ({why})", flush=True)
+                    break
+                # the server shuts a machine out for a few minutes now and then, and the files of a
+                # new run arrive one collection at a time: ask again for what is still missing
+                print(f"chem: GEOS-CF {key} did not answer ({why}); asking again in {CF_WAITS[tries]:g} s", flush=True)
+                _sleep(CF_WAITS[tries])
+                fetch._down.clear()
+                fetch._throttled.clear()
         return key, (sum(_cf_cache(key, t0, k).exists() for k in idx), len(idx))
 
     keys = [k for k in want if want[k]]
