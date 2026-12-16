@@ -70,6 +70,10 @@ function makeDeck({ outDir, title, footer }) {
   });
 
   const imgCache = {};
+  // a picture from outside (a NOAA chart) may be unreadable: null then, so the slide can leave it out
+  async function outsideImage(rel) {
+    try { return await image(rel); } catch (e) { console.warn(`deck: ${rel} could not be read (${String(e.message).split("\n")[0]}), left out`); return null; }
+  }
   async function image(rel) {
     if (!imgCache[rel]) {
       const file = path.join(outDir, rel);
@@ -129,7 +133,7 @@ function makeDeck({ outDir, title, footer }) {
     await applyTheme(deckPath, THEME);
     console.log("wrote", deckPath, (fs.statSync(deckPath).size / 1e6).toFixed(1), "MB");
   }
-  return { pres, C, image, newSlide, divider, sideTable, figureSlide, write };
+  return { pres, C, image, outsideImage, newSlide, divider, sideTable, figureSlide, write };
 }
 
 module.exports = { makeDeck, THEME, HEX, W, H, MX, fit, border };

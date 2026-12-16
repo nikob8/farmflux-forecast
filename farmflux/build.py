@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import warnings
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -58,6 +59,36 @@ def _lagging(man, dom):
 
 
 # ------------------------------------------------------------ NOAA outlooks
+_pause = time.sleep
+
+
+def whole_picture(raw: bytes) -> bool:
+    """True when the bytes decode as a complete image. NOAA rewrites its charts in place, so a
+    download can catch one half written; such a file would stop the deck and the site step."""
+    import io
+
+    from PIL import Image
+
+    try:
+        Image.open(io.BytesIO(raw)).load()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def picture(url: str, tries: int = 3, wait: float = 20.0) -> bytes | None:
+    """One NOAA chart, checked to be a whole picture. Asks again after a short wait when it is not."""
+    for k in range(tries):
+        raw = fetch.http_get(url, tries=2)
+        if whole_picture(raw):
+            return raw
+        print(f"noaa: {url.rsplit('/', 1)[-1]} arrived incomplete ({len(raw)} bytes)"
+              + (f", asking again in {wait:.0f} s" if k + 1 < tries else ", left out"))
+        if k + 1 < tries:
+            _pause(wait)
+    return None
+
+
 def fetch_external(cycle, out: Path) -> dict:
     """WPC forecast charts and SPC outlooks, matched to briefing days by their valid dates."""
     ext = {"images": [], "spc": {}}
@@ -79,7 +110,9 @@ def fetch_external(cycle, out: Path) -> dict:
             if v0 <= mid < v1:
                 spc_by_day[day] = j
                 try:
-                    img = fetch.http_get(EXTERNAL["spc"].format(n=n), tries=2)
+                    img = picture(EXTERNAL["spc"].format(n=n))
+                    if img is None:
+                        continue
                     f = out / "noaa" / f"spc_day{day}.png"
                     f.write_bytes(img)
                     ext["images"].append({"kind": "spc", "day": day, "file": f"noaa/{f.name}",
@@ -90,7 +123,9 @@ def fetch_external(cycle, out: Path) -> dict:
     # WPC charts carry their valid date in the picture only, so match by publication order
     for n in (1, 2, 3):
         try:
-            img = fetch.http_get(EXTERNAL["wpc"].format(n=n), tries=2)
+            img = picture(EXTERNAL["wpc"].format(n=n))
+            if img is None:
+                continue
             f = out / "noaa" / f"wpc_chart{n}.png"
             f.write_bytes(img)
             ext["images"].append({"kind": "wpc", "n": n, "file": f"noaa/{f.name}"})

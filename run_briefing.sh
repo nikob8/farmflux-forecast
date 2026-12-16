@@ -28,7 +28,7 @@ OUT="out/${CYCLE}"
 # 3f. ammonia check: the newest week of TROPESS CrIS soundings in data/tropess beside GEOS-CF and CAMS. To download them first
 #     (needs EARTHDATA_TOKEN, and ADS_API_KEY for the CAMS part): python -m farmflux.nh3check fetch
 "$PY" -m farmflux.nh3check build "$OUT" || echo "ammonia check failed, continuing"
-node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx"   # 4. slides
+node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx" || echo "weather deck failed, continuing"   # 4. slides
 node deck/build_chem_deck.js "$OUT" "${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx" || echo "chemistry deck failed, continuing"
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/
 echo "Decks: ${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx and ${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx"

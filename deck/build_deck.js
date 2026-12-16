@@ -19,7 +19,7 @@ const S_SHORT = { frozen: "frozen", thawing: "thaw", dry: "dry", moist: "moist",
 
 const cycleDate = new Date(brief.cycle);
 const footer = `FarmFlux weather briefing  ·  ${brief.cycle_label} runs  ·  automated draft, forecaster review required`;
-const { pres, C, newSlide, divider, sideTable, figureSlide, image, write } = makeDeck({ outDir, title: "FarmFlux weather briefing", footer });
+const { pres, C, newSlide, divider, sideTable, figureSlide, image, outsideImage, write } = makeDeck({ outDir, title: "FarmFlux weather briefing", footer });
 
 // ------------------------------------------------------------------ helpers
 const r0 = (v) => (v === null || v === undefined ? "–" : String(Math.round(v)));
@@ -277,14 +277,16 @@ const sides = {
     const n = wpc.length, gap = 0.2, w = (W - 2 * MX - gap * (n - 1)) / n;
     let bottom = 1.3;
     for (let i = 0; i < n; i++) {
-      const img = await image(wpc[i].file);
+      const img = await outsideImage(wpc[i].file);
+      if (!img) continue;
       const pos = fit(img, { x: MX + i * (w + gap), y: 1.3, w, h: 3.2 });
       s.addImage({ data: img.data, ...pos, altText: `WPC national forecast chart ${i + 1}`, objectName: `WPC chart ${i + 1}` });
       bottom = Math.max(bottom, pos.y + pos.h);
     }
     let x = MX;
     for (const e of spc) {
-      const img = await image(e.file);
+      const img = await outsideImage(e.file);
+      if (!img) continue;
       const pos = fit(img, { x, y: bottom + 0.2, w: 3.6, h: 6.9 - bottom - 0.2 });
       s.addImage({ data: img.data, ...pos, altText: `SPC outlook for day ${e.day}`, objectName: `SPC outlook day ${e.day}` });
       x += pos.w + 0.2;
