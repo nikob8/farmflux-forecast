@@ -356,7 +356,7 @@ const sides = {
     sl.addText(`Numbers follow the ${first.label}. Arriving air is traced back from ${td.arrive}; leaving air forward from ${td.release}. Distances are straight lines from the box centre. These paths follow one wind level with no vertical motion or spreading. They are not a HYSPLIT run.`,
       { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.2, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
   } });
-  if (F(mw, "soil")) await figureSlide("Winds and soil", F(mw, "soil"), { title: "Soil state and precipitation on the way", caption: "Soil fields are from RRFS at 5 cm. Observed soil moisture (SMAP, SCAN, USCRN) is planned as a cross-check." });
+  if (F(mw, "soil_d1")) await figureSlide("Winds and soil", F(mw, "soil_d1"), { title: "Day 1 soil, and the precipitation before it", caption: `Soil fields are from RRFS at 5 cm. The two precipitation maps together cover the ${brief.thresholds.s_precip_lookback_h} hours before the flight window: measured up to the model run (NOAA MRMS radar and gauge analysis), forecast after it.` });
 
   // targets
   const p1 = mw.targets.filter((t) => t.priority === 1);
@@ -388,7 +388,7 @@ const sides = {
     ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft.toLocaleString()} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft.toLocaleString()} ft over ${th.c_red_share}% or more`],
     ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s, turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
     ["T", "Afternoon maximum 2 m temperature", { text: "A number only, so the team knows if it is hot or cold. No judgement.", options: { colspan: 3, color: HEX.accent6 } }],
-    ["S", "Soil temperature and water near 5 cm, and precipitation before the window", `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more`, `dry: soil water under ${th.s_dry}`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
+    ["S", "Soil temperature and water near 5 cm, and precipitation before the window", `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more, or ${th.recent_rain_mm} mm or more of precipitation in the ${th.s_precip_lookback_h} h before the window (observed up to the model run, forecast after it)`, `dry: soil water under ${th.s_dry} and under ${th.recent_rain_mm} mm of precipitation in those hours`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   s.addTable(mrows, { x: MX, y: 1.3, w: W - 2 * MX, colW: [1.05, 3.95, 2.45, 2.45, 2.433], fontSize: 12, color: HEX.dk1, valign: "middle", border: { type: "solid", pt: 1, color: "D9DEE5" }, objectName: "Draft thresholds" });
   s.addText("These limits are a first draft to tune with the flight scientists. The day's headline counts P, C and W. S is shown beside them and does not change the headline yet.",

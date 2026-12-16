@@ -29,7 +29,7 @@ Or step by step:
 | Step | Command | Result |
 |---|---|---|
 | 1 | `python -m farmflux.pipeline 2026121412` | cropped model fields in `data/` (about 2.3 GB per cycle) |
-| 2 | `python -m farmflux.build 2026121412 out/2026121412` | figures, CSV time series, `brief.json` |
+| 2 | `python -m farmflux.build 2026121412 out/2026121412` | figures, CSV time series, `brief.json`; also fetches the observed precipitation before the run (MRMS) for the soil figure and the S column |
 | 2b | `python -m farmflux.wxhours 2026121412 out/2026121412` | weather maps for every hour of the flight window on Days 1 to 3 (low cloud and precipitation, ceiling, boundary layer and wind in one frame; ensemble chances in the hour on Days 1 and 2; model agreement on Day 1), with box numbers for each hour, added to `brief.json`; the page plays them as a movie |
 | 3a | `python -m farmflux.current out/2026121412` | station flight categories and satellite images, added to `brief.json` |
 | 3b | `python -m farmflux.icing 2026121412 out/2026121412` | icing by altitude: the official forecast for the flight day, and an RRFS estimate for every hour of the flight window on Days 1 to 3; added to `brief.json` |
@@ -75,6 +75,7 @@ Current conditions and icing:
 |---|---|---|
 | Station flight categories | METAR reports from the Iowa Environmental Mesonet archive (`mesonet.agron.iastate.edu`) | VFR, MVFR, IFR, LIFR worked out from ceiling and visibility; reports older than 80 minutes are dropped |
 | Satellite images | `noaa-goes19` (Midwest) and `noaa-goes18` (California) on AWS, product `ABI-L2-MCMIPC` | true colour by day, infrared at night; eight scans 30 minutes apart (`FRAMES`, `FRAME_STEP_MIN` in `current.py`), 25 to 60 MB each; the dashboard plays them as a loop |
+| Observed precipitation | NOAA MRMS multi-sensor analysis on AWS (`noaa-mrms-pds`, `CONUS/MultiSensor_QPE_{01,03,06,12,24,48,72}H_Pass2_00.00`, Pass1 when Pass2 is not out yet) | radar and gauge totals ending at the model run, liquid equivalent, 1 km grid averaged to 5 km (`STEP` in `mrms.py`). MRMS publishes totals of 1 to 72 hours every hour; any other length is a chain of them (45 h = 24 + 12 + 6 + 3). About nine files of 1 to 6 MB per build |
 | Flight-day icing | NOAA in-flight icing forecast on NOMADS (`com/dafs/prod`, `ifi.3km.conus`) | official; chance, severity and large-droplet potential every 500 ft; hourly runs to 18 h; NOAA keeps about two days |
 | Icing, Days 1 to 3 | RRFS pressure-level files on `noaa-rrfs-ops-pds` | supercooled liquid water worked out here from cloud water, rain water and temperature; **not** an official icing forecast |
 
@@ -126,6 +127,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `farmflux/pipeline.py` | fetches everything for one cycle; when the GFS run of the cycle is still arriving it waits for it, up to 40 minutes |
 | `farmflux/cube.py` | reads the cache; derived fields (ceiling in feet, earth-relative wind, accumulations) |
 | `farmflux/stats.py` | box statistics and the rules that colour the table |
+| `farmflux/mrms.py` | observed precipitation before the model run, for the soil figure and the S column; `python -m farmflux.mrms 2026121612` prints the box means for each day's look-back |
 | `farmflux/maps.py`, `style.py` | map layout, colour scales |
 | `farmflux/products.py` | every figure |
 | `farmflux/build.py` | runs it all and writes `brief.json` |
@@ -153,6 +155,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - Target boxes are rough rectangles, not the flight plans.
 - Precipitation is the model total of rain, snow, sleet and freezing rain (liquid equivalent); the types are not separated yet.
 - T is a number with no judgement. S is favorable when the soil is thawing or moist (a first guess from the forecaster's guidance, thresholds in `farmflux/config.py`). The day's headline counts P, C and W only.
+- The precipitation in S covers the 72 hours before each day's flight window (`s_precip_lookback_h`), the same length for every day: the part of those hours before the model run is what MRMS measured, the part after it is the forecast (`stats.lookback`). With a 12Z run that is 45 hours measured and 27 forecast for Day 1 in the Midwest, 21 and 51 for Day 2, and all forecast from Day 3 on. 5 mm together gives "recent precip". The 72 hours and the 5 mm are first guesses. Older precipitation is not counted, and the soil moisture itself is still the model's (RRFS), not a measurement. MRMS is weak where radar coverage is poor, mostly in the western mountains; points without coverage are left out of a box mean. When a link of the MRMS chain is missing the build counts the forecast only and says so on the page.
 - The 2 m/s wind minimum marks calm California valley days as unfavorable.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.
@@ -163,7 +166,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - Air paths follow a single wind level, from a grid of points across each box or from its centre. They are a first look at transport, not a footprint.
 - The satellite check uses the satellite columns as delivered and applies no averaging kernels to the models, so it shows patterns and rough amounts, not a validation. A satellite mean covers only the part of a box the satellite measured. TROPOMI NO2 can come out negative at low sun over snow. Where a region is seen by two TROPOMI passes about 100 minutes apart, the pass that covers more of it comes first and sets the hour the models are shown for.
 - The ammonia check looks back: TROPESS files are days late, and a day holds only a few soundings per target box, so it pools a week. Where CrIS has little signal the retrieval stays near its starting guess (about 0.25 × 10¹⁵ molecules per cm²), so low values mean nothing was detected. No averaging kernels are applied to the models.
-- The hour-by-hour weather maps come from one model each: HRRR on Day 1 when its run reaches 4 pm local, otherwise RRFS. Flyable hours, wind steadiness and soil are summaries of the whole flight window and have no hourly version.
+- The hour-by-hour weather maps come from one model each: HRRR on Day 1 when its run reaches 4 pm local, otherwise RRFS. Flyable hours and wind steadiness are summaries of the whole flight window and have no hourly version; the soil figure has one version per day.
 - The mixing layer height is GEOS-CF's own (`zpbl`). CAMS has none in the fields read here. CAMS near-surface fields come every 3 hours, so an hour between two steps is a blend of them; near sunset that brings the evening build-up in too early, and the page says so on those frames.
 - GEOS-CF publishes its daily forecast through the afternoon (UTC), so a midday build still reads yesterday's run and has GEOS-CF chemistry for Days 1 to 3 only.
 - The CAMS store (ADS) lets only a few requests of one account wait at a time and refuses every new one beyond that, with the message "Maximum number queued requests for this dataset has been reached". Runs older than a few days come from tape and can wait for hours. The ammonia check therefore fetches each day's CAMS ammonia early, while it is quick, keeps it between builds, and never has more than one request waiting: a later build collects it instead of asking again. `python -m farmflux.cams queue` lists what the account has waiting.

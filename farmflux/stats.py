@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .config import N_DAYS, TH, UTC, Domain, Target, day_date, local_to_utc, window_times
+from .config import N_DAYS, TH, UTC, Domain, Target, day_date, fh_of, local_to_utc, window_times
 from .cube import Run, box_mask
 
 G, Y, R = 0, 1, 2
@@ -85,17 +85,37 @@ def series(run: Run, target: Target, times) -> pd.DataFrame:
 
 
 # -------------------------------------------------------------- day numbers
+def window_start(cycle: datetime, dom, day: int, coarse: bool = False) -> datetime:
+    """When the precipitation "before the window" ends: the start of the first hour the P column counts.
+    Fine models count hourly totals valid at 10:00 to 16:00 local, so that is 9:00 local.
+    Global models count 12Z to 00Z, so that is 12Z."""
+    if coarse:
+        d = day_date(cycle, dom, day)
+        return datetime(d.year, d.month, d.day, 12, tzinfo=UTC)
+    return window_times(cycle, dom, day)[0] - timedelta(hours=1)
+
+
+def lookback(cycle: datetime, dom, day: int, coarse: bool = False) -> dict:
+    """The hours before one day's window whose precipitation the soil rule counts, split at the model run:
+    {"start", "run", "end", "obs_hours", "fcst_hours", "fcst_from"}. ``obs_hours`` lie before the run
+    (to be measured), ``fcst_hours`` after it (from ``fcst_from`` to ``end``)."""
+    end = window_start(cycle, dom, day, coarse)
+    start = end - timedelta(hours=TH.s_precip_lookback_h)
+    lead = fh_of(cycle, end)
+    obs_hours = max(0, min(TH.s_precip_lookback_h, TH.s_precip_lookback_h - lead))
+    fcst_from = max(cycle, start)
+    return {"start": start, "run": cycle, "end": end, "obs_hours": obs_hours,
+            "fcst_hours": max(0, fh_of(fcst_from, end)), "fcst_from": fcst_from}
+
+
 def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: bool = False) -> dict | None:
     dom = run.dom
     mask = box_mask(run, target.box)
+    t0 = window_start(cycle, dom, day, coarse)
     if coarse:   # global models: 18Z and 00Z snapshots, precipitation from 12Z to 00Z
-        d = day_date(cycle, dom, day)
-        t18 = datetime(d.year, d.month, d.day, 18, tzinfo=UTC)
-        times = [t18, t18 + timedelta(hours=6)]
-        t0 = t18 - timedelta(hours=6)
+        times = [t0 + timedelta(hours=6), t0 + timedelta(hours=12)]
     else:
         times = window_times(cycle, dom, day)
-        t0 = times[0] - timedelta(hours=1)
     hrs = [h for h in (hourly(run, mask, t) for t in times) if h]
     if len(hrs) < (2 if coarse else 5):
         return None
@@ -136,10 +156,13 @@ def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: boo
                 before.append(float(np.nanmean(a[mask])))
         if before:
             out["tsoil_before"] = min(before)
-    prior = run.accum(run.cycle, t0) if run.fh(t0) > 0 else None
+    # forecast precipitation before the window, no further back than the look-back of the soil rule
+    # (a run older than the cycle, such as ECMWF before its 12Z run is out, is read from the cycle time on as well)
+    lb = lookback(cycle, dom, day, coarse)
+    prior = run.accum(lb["fcst_from"], lb["end"]) if lb["fcst_hours"] > 0 and run.fh(lb["fcst_from"]) >= 0 else None
     if prior is not None:
         out["rain_prior"] = float(np.nanmean(prior[mask]))
-        out["prior_hours"] = run.fh(t0)
+        out["prior_hours"] = lb["fcst_hours"]
     return out
 
 
@@ -188,7 +211,8 @@ def s_label(n: dict) -> str | None:
     if n.get("tsoil_before", 5.0) <= TH.s_frozen_c:
         return "thawing"
     base = "dry" if n["soilw"] < TH.s_dry else ("wet" if n["soilw"] >= TH.s_wet else "moist")
-    if n.get("rain_prior", 0.0) >= TH.recent_rain_mm:
+    # precipitation before the window: observed before the model run, plus forecast from the run to the window
+    if n.get("rain_obs", 0.0) + n.get("rain_prior", 0.0) >= TH.recent_rain_mm:
         return "recent precip"
     return base
 
@@ -245,8 +269,9 @@ def spc_category(spc: dict | None, target: Target, day: int) -> str | None:
     return best
 
 
-def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | None) -> dict:
-    """Combine one or more models into one table cell per column."""
+def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | None, obs: dict | None = None) -> dict:
+    """Combine one or more models into one table cell per column. ``obs`` is the observed
+    precipitation over the box before the model run (``mrms.numbers``), when there is one."""
     cell = {"models": [m["model"] for m in models], "coarse": coarse, "numbers": models}
     # P
     shares = [m["wet_share"] for m in models if "wet_share" in m]
@@ -283,9 +308,14 @@ def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | N
     soil = [m for m in models if "soilw" in m]
     merged = {k: _mean(soil, k) for k in ("soilw", "tsoil", "tsoil_max", "tsoil_before", "rain_prior")} if soil else {}
     merged = {k: v for k, v in merged.items() if v is not None}
+    if merged and obs and obs.get("mm") is not None:
+        merged["rain_obs"] = obs["mm"]              # what fell in the hours before the model run (MRMS)
     s_lab = s_label(merged) if merged else None
     cell["S"] = {"label": s_lab, "cat": cat_s(s_lab), **merged,
                  "prior_hours": next((m.get("prior_hours") for m in soil if m.get("prior_hours")), None)}
+    if "rain_obs" in merged:
+        cell["S"].update(obs_hours=obs.get("hours"), obs_max=obs.get("max"), obs_share=obs.get("share"),
+                         rain_before=merged["rain_obs"] + merged.get("rain_prior", 0.0))
     cell["hpbl"] = _mean(models, "hpbl")
     return cell
 

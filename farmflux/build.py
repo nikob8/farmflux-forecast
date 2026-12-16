@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import fetch, products, stats, style
+from . import fetch, mrms, products, stats, style
 from .config import BRIEF_DOMAINS, CONUS, FLIGHT_WINDOW, N_DAYS, PANEL_HOURS, TH, UTC, Domain, day_date, \
     fmt_local, panel_times, window_times
 from .cube import Run
@@ -114,6 +114,26 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
                         for t in dom.targets],
             "days": [], "figures": [], "table": {}}
 
+    # ---- what fell before the model run (the models only know the precipitation after their start).
+    # The soil rule looks back the same number of hours before every day's window; the part of those
+    # hours that lies before the run is measured (MRMS), the rest is forecast.
+    seen: dict = {}
+
+    def observed(day: int, coarse: bool = False):
+        """(the analysis of the observed part of that day's look-back or None, its box numbers, its hours)"""
+        hours = stats.lookback(cycle, dom, day, coarse)["obs_hours"]
+        if hours not in seen:
+            try:
+                d = mrms.total(cycle, hours) if hours > 0 else None
+            except Exception as e:  # noqa: BLE001
+                print(f"mrms: observed precipitation left out ({type(e).__name__}: {e})")
+                d = None
+            seen[hours] = (d, mrms.numbers(dom, d))
+        return (*seen[hours], hours)
+
+    info["observed_precip"] = {"lookback_h": TH.s_precip_lookback_h, "source": "NOAA MRMS multi-sensor analysis",
+                               "run_label": fmt_local(dom, cycle), "days": {}}
+
     # ---- draft table
     cells = {}
     for t in dom.targets:
@@ -139,7 +159,12 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
                 continue
             rn = stats.refs_numbers(refs, eas, t, cycle, day) if (refs is not None and not coarse) else None
             spc = stats.spc_category(ext.get("spc"), t, day)
-            cell = stats.build_cell(models, coarse, rn, spc)
+            obs, obs_num, obs_hours = observed(day, coarse)
+            cell = stats.build_cell(models, coarse, rn, spc, obs_num.get(t.key))
+            info["observed_precip"]["days"][str(day)] = {"hours": obs_hours} if obs_hours <= 0 else \
+                {"hours": obs_hours, "missing": True} if obs is None else \
+                {"hours": obs_hours, "start_label": fmt_local(dom, cycle - timedelta(hours=obs_hours)), "kind": obs["kind"],
+                 "pieces": obs["pieces"], "boxes": obs_num}
             cells[(t.key, day)] = cell
             info["table"][t.key][str(day)] = cell
     for day in range(1, N_DAYS + 1):
@@ -196,9 +221,19 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
         add("steady", "Winds", "How steady is the wind through the flight window?", "RRFS",
             products.steady(comp_run, cycle, d_out / "steady.png", days=avail),
             "Dark bands are where the wind turns during the window, usually a front or trough passing.")
-    if rrfs is not None and rrfs.has(panel_times(cycle, dom, 3)[1]):
-        add("soil", "Soil", "Soil temperature, soil moisture and precipitation on the way", rrfs.init_label(),
-            products.soil(rrfs, cycle, d_out / "soil.png"))
+    for day in (1, 2, 3):
+        if rrfs is not None and rrfs.has(panel_times(cycle, dom, day)[1]):
+            label = info["days"][day - 1]["label"]
+            obs, _, obs_hours = observed(day)
+            lb = stats.lookback(cycle, dom, day)
+            add(f"soil_d{day}", "Soil", f"The soil on {label} and the precipitation in the {TH.s_precip_lookback_h} hours before its flight window",
+                rrfs.init_label() + (f" · observed precipitation: NOAA MRMS ({obs['kind']})" if obs is not None else ""),
+                products.soil(rrfs, cycle, day, d_out / f"soil_d{day}.png", obs),
+                (f"The first {obs_hours} of those hours lie before the model run and are measured (radar and gauge analysis). " if obs is not None
+                 else f"The first {obs_hours} of those hours lie before the model run, but the observed analysis could not be read for this build. " if obs_hours > 0
+                 else f"All of those hours lie after the model run, so nothing measured counts yet and all {lb['fcst_hours']} are forecast, to {fmt_local(dom, lb['end'])}. ")
+                + (f"The last {lb['fcst_hours']} are forecast, to {fmt_local(dom, lb['end'])}. " if obs_hours > 0 else "")
+                + "Both are liquid equivalent.")
 
     # ---- target time series
     times = [cycle + timedelta(hours=h) for h in range(1, 85)]

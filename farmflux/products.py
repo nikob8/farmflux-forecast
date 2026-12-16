@@ -191,37 +191,48 @@ def steady(run_for_day: dict, cycle, out: Path, days=(1, 2, 3)):
 
 
 # ------------------------------------------------------------------- soil
-def soil(run: Run, cycle, out: Path):
+def soil(run: Run, cycle, day: int, out: Path, obs: dict | None = None):
+    """The soil on one day and the precipitation of the look-back before that day's flight window
+    (``stats.lookback``): soil temperature and moisture at the middle panel hour, the observed
+    precipitation for the part of the look-back before the model run (``obs`` from ``mrms.total``,
+    None when that part is empty or could not be read) and the forecast precipitation for the rest."""
+    from . import mrms
+    from .stats import lookback
+
     dom = run.dom
     L = M.Layout(dom, 4)
-    t1 = panel_times(cycle, dom, 1)[1]
-    t3 = panel_times(cycle, dom, 3)[1]
+    t = panel_times(cycle, dom, day)[1]
+    lb = lookback(cycle, dom, day)
     ax = L.axes[0]
     M.base(ax, dom)
-    M.fill(ax, run, run.get("tsoil_c", t1), S.TEMP_CMAP, S.TEMP_NORM)
-    M.outline(ax, run, run.get("tsoil_c", t1), 0.0, S.INK, lw=0.9, sigma=5)
-    M.tag(ax, "Soil temperature", f"5 cm, {fmt_local(dom, t1)}")
+    M.fill(ax, run, run.get("tsoil_c", t), S.TEMP_CMAP, S.TEMP_NORM)
+    M.outline(ax, run, run.get("tsoil_c", t), 0.0, S.INK, lw=0.9, sigma=5)
+    M.tag(ax, "Soil temperature", f"5 cm, {fmt_local(dom, t)}")
     ax = L.axes[1]
     M.base(ax, dom)
-    M.fill(ax, run, run.get("tsoil_c", t3), S.TEMP_CMAP, S.TEMP_NORM)
-    M.outline(ax, run, run.get("tsoil_c", t3), 0.0, S.INK, lw=0.9, sigma=5)
-    M.tag(ax, "Soil temperature", f"5 cm, {fmt_local(dom, t3)}")
+    M.fill(ax, run, run.get("soilw", t), S.SOILW_CMAP, S.SOILW_NORM)
+    M.tag(ax, "Soil moisture", f"5 cm, {fmt_local(dom, t)}")
     ax = L.axes[2]
     M.base(ax, dom)
-    M.fill(ax, run, run.get("soilw", t1), S.SOILW_CMAP, S.SOILW_NORM)
-    M.tag(ax, "Soil moisture", f"5 cm, {fmt_local(dom, t1)}")
+    if lb["obs_hours"] <= 0:
+        M.tag(ax, "Precipitation that fell", f"none counts: the {TH.s_precip_lookback_h} h before this window are all forecast")
+    elif obs is not None:
+        g, mm = mrms.grid(dom, obs)
+        M.fill(ax, g, mm, S.RAIN_CMAP, S.RAIN_NORM, mask_below=0.25)
+        M.tag(ax, "Precipitation that fell", f"observed, {obs['hours']} h to {fmt_local(dom, obs['end'])}")
+    else:
+        M.tag(ax, "Precipitation that fell", "no observed analysis in this build")
     ax = L.axes[3]
     M.base(ax, dom)
-    tend = window_times(cycle, dom, 3)[0]
-    acc = run.accum(run.cycle, tend)
+    acc = run.accum(lb["fcst_from"], lb["end"]) if lb["fcst_hours"] > 0 else None
     if acc is not None:
         M.fill(ax, run, acc, S.RAIN_CMAP, S.RAIN_NORM, mask_below=0.25)
-    M.tag(ax, "Precipitation before Day 3", f"model total to {fmt_local(dom, tend)}")
-    L.bar(0.012, 0.47, S.TEMP_CMAP, S.TEMP_NORM, "Soil temperature (°C); black line marks 0 °C",
-          ticks=S.TEMP_LEVELS[::2], extend="both")
-    L.bar(0.512, 0.23, S.SOILW_CMAP, S.SOILW_NORM, "Volumetric soil moisture (m³/m³)",
+    M.tag(ax, "Precipitation still to come", f"forecast, {lb['fcst_hours']} h to {fmt_local(dom, lb['end'])}")
+    L.bar(0.012, 0.225, S.TEMP_CMAP, S.TEMP_NORM, "Soil temperature (°C); black line marks 0 °C",
+          ticks=S.TEMP_LEVELS[::4], extend="both")
+    L.bar(0.262, 0.225, S.SOILW_CMAP, S.SOILW_NORM, "Volumetric soil moisture (m³/m³)",
           ticks=S.SOILW_LEVELS[::2], extend="both")
-    L.bar(0.765, 0.225, S.RAIN_CMAP, S.RAIN_NORM, "Precipitation (mm)", ticks=S.RAIN_LEVELS,
+    L.bar(0.512, 0.47, S.RAIN_CMAP, S.RAIN_NORM, "Precipitation, liquid equivalent (mm)", ticks=S.RAIN_LEVELS,
           ticklabels=[str(x).rstrip("0").rstrip(".") if isinstance(x, float) else str(x) for x in S.RAIN_LEVELS],
           extend="max")
     return M.save(L.fig, out)

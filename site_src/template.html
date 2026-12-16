@@ -162,7 +162,7 @@ const PRODUCTS = [
   { id: "compare_d1", name: "Model agreement", note: "This product is for Day 1 only: each model at the same time, side by side." },
   { id: "flyable", name: "Flyable hours", note: "This product shows all three days in one figure." },
   { id: "steady", name: "Wind steadiness", note: "This product shows all three days in one figure." },
-  { id: "soil", name: "Soil", note: "One figure: soil temperature on Day 1 and Day 3, soil moisture on Day 1, and the precipitation before Day 3." },
+  { id: "soil", name: "Soil", perDay: true },
 ];
 let B = null;
 const st = { dom: "midwest", product: "wx", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field", noaa: null };
@@ -265,7 +265,7 @@ function detail() {
       el("div", {}, el("dt", {}, "Clouds"), el("dd", {}, pill(c.C.cat), ` low cloud ${r0(c.C.lcc)}%` + (c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : "") + (c.C.cu ? ", fair-weather cumulus flag" : ""))),
       el("div", {}, el("dt", {}, "Wind"), el("dd", {}, pill(c.W.cat), ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
       el("div", {}, el("dt", {}, "Temperature"), el("dd", {}, `${c.T.label || "–"}, maximum ${f1(c.T.tmax)} °C` + (c.T.tsoil != null ? `, soil ${f1(c.T.tsoil)} °C` : ""))),
-      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null ? `, ${f1(c.S.rain_prior)} mm of model precipitation in the ${c.S.prior_hours} h before` : "")))),
+      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_obs != null ? `, ${f1(c.S.rain_obs)} mm of precipitation observed in the ${c.S.obs_hours} h before the model run` : "") + (c.S.rain_prior != null ? (c.S.rain_obs != null ? ` and ${f1(c.S.rain_prior)} mm forecast in the ${c.S.prior_hours} h after it, up to the window` : `, ${f1(c.S.rain_prior)} mm of precipitation forecast in the ${c.S.prior_hours} h before the window`) : "")))),
     rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Precip, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
 }
 
@@ -285,6 +285,28 @@ const WXHOURS = {
     sub: (fr) => `Share of each target box with at least 0.05 g/m³ of supercooled liquid water in the layer, for ${fr.time}. A dash means the ground is above the layer. Worked out from RRFS, not an official icing forecast.` },
   compare_d1: { title: (l) => `Do the models agree? ${l}`, what: "the models differ" },
 };
+// the soil of one forecast day, box by box: its state, and the precipitation of the look-back before its flight window
+function soilTable(d, day) {
+  const th = B.thresholds, L = th.s_precip_lookback_h, o = d.observed_precip || {}, od = (o.days || {})[day] || {};
+  const rows = d.targets.map((t) => [t, ((d.table[t.key] || {})[day] || {}).S]).filter(([, s]) => s && s.label);
+  if (!rows.length) return [];
+  const mm = (x) => (x == null ? "–" : x < 0.05 ? "0" : f1(x));
+  const pill = (cat, txt) => el("span", { class: "pill s" + cat }, txt);
+  const lead = (rows.find(([, s]) => s.prior_hours) || [null, {}])[1].prior_hours;
+  const head = ["Target box", "Soil state", "Soil temperature, warmest in the window, °C", `Coldest in the ${th.s_thaw_lookback_h} h before, °C`, "Soil moisture, m³/m³",
+    "Already fell, mm (observed)", `Share of the box with ${th.recent_rain_mm} mm or more observed, %`, "Still to come, mm (forecast)", `Together in the ${L} h, mm`];
+  const body = rows.map(([t, s]) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
+    el("td", {}, s.cat != null ? pill(s.cat, s.label) : s.label),
+    el("td", {}, f1(s.tsoil_max ?? s.tsoil)), el("td", {}, f1(s.tsoil_before)), el("td", {}, s.soilw == null ? "–" : s.soilw.toFixed(2)),
+    el("td", {}, mm(s.rain_obs)), el("td", {}, s.rain_obs == null ? "–" : r0(s.obs_share)),
+    el("td", {}, mm(s.rain_prior)), el("td", {}, mm(s.rain_before ?? s.rain_prior))));
+  const fell = od.boxes ? `For this day the first ${od.hours} of those hours were over when the model run started (${o.run_label}) and are measured: "Already fell" is NOAA's radar and gauge analysis (MRMS) from ${od.start_label} to then, and the share says how widespread it was. "Still to come" is the forecast for the remaining ${lead} hours.`
+    : od.hours > 0 ? `For this day the first ${od.hours} of those hours were over when the model run started, but the observed analysis could not be read for this build, so "Already fell" is empty and only the forecast for the remaining ${lead} hours counts.`
+    : `For this day all of those hours come after the model run (${o.run_label || "the start of the forecast"}), so nothing measured counts yet and "Still to come" is the forecast for all ${lead} of them. What has fallen so far is on the Day 1 figure.`;
+  return [el("h3", {}, `The soil and the precipitation in the ${L} hours before the flight window, box by box`),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body))),
+    el("p", { class: "sub" }, `Box means. The S column looks at the precipitation of the ${L} hours before each day's flight window, the same length for every day. ${fell} Both are liquid equivalent, so snow counts by the water in it. In the draft table, frozen or thawing soil decides S first. Otherwise ${th.recent_rain_mm} mm or more together gives "recent precip", and less than that leaves the soil moisture to decide between dry, moist and wet.`)];
+}
 function maps() {
   const d = dom();
   const p = PRODUCTS.find((x) => x.id === st.product) || PRODUCTS[0];
@@ -298,7 +320,8 @@ function maps() {
     el("div", { class: "row" }, seg(PRODUCTS, p.id, (v) => { st.product = v; save(); render(); }, "Product")),
     el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"), el("span", { class: "sub" }, note))];
   if (!H || frames.length < 2)
-    return [el("section", { class: "card" }, ...top((fig(id) || {}).title || p.name, p.perDay ? "Left and right arrow keys change the day." : p.note || ""), figure(fig(id)))];
+    return [el("section", { class: "card" }, ...top((fig(id) || {}).title || p.name, p.perDay ? "Left and right arrow keys change the day." : p.note || ""), figure(fig(id)),
+      ...(p.id === "soil" && fig(id) ? soilTable(d, st.day) : []))];
   const at = (h) => frames.findIndex((x) => x.h === h), mid = frames[Math.min(rec.mid || 0, frames.length - 1)].h;
   const start = Math.max(0, st.thour != null && at(st.thour) >= 0 ? at(st.thour) : at(mid));
   const subNode = el("p", { class: "sub" }, ""), bodyNode = el("tbody", {});
@@ -764,10 +787,10 @@ function method() {
     ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft} ft over ${th.c_red_share}% or more`],
     ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s and turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
     ["T", "Afternoon maximum 2 m temperature", "a number only, no judgement", "", ""],
-    ["S", `Soil temperature and water near 5 cm, and precipitation before the window`, `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more`, `dry: soil water under ${th.s_dry}`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
+    ["S", `Soil temperature and water near 5 cm, and precipitation in the ${th.s_precip_lookback_h} h before the window`, `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more, or ${th.recent_rain_mm} mm or more of precipitation in the ${th.s_precip_lookback_h} h before the window (observed up to the model run, forecast after it)`, `dry: soil water under ${th.s_dry} and less than ${th.recent_rain_mm} mm of precipitation in the ${th.s_precip_lookback_h} h before the window`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   return [el("section", { class: "card" }, el("h2", {}, "How the draft table is made"),
-    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. Target boxes are placeholders. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
+    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. Target boxes are placeholders. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. Its precipitation covers the same number of hours before every day's flight window: the part of them before the model run is what NOAA's radar and gauge analysis (MRMS) measured, the part after it is the forecast. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Column", "Measured in the flight window", "Favorable", "Marginal", "Unfavorable"].map((h) => el("th", {}, h)))), el("tbody", {}, rule.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))))))),
   el("section", { class: "card" }, el("h2", {}, "Model runs on this page"),
     el("p", { class: "sub" }, "Day 1 combines HRRR and RRFS with REFS ensemble probabilities. Days 2 and 3 use RRFS. Days 4 and 5 use the vote of the global models."),
