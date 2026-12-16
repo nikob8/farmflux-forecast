@@ -338,7 +338,9 @@ function nh3Card(d, kinds, k) {
   const hasDots = !!fig("sat_nh3_dots"), nv = hasDots && st.nh3view === "dots" ? "dots" : "field";
   return el("section", { class: "card" },
     el("h2", {}, `Satellite check, ammonia, ${nc.label}`),
-    el("p", { class: "sub" }, `What CrIS on NOAA-20 measured in its early-afternoon passes over the newest ${nd === 1 ? "day" : nd + " days"} in NASA's archive (TROPESS retrieval, NASA JPL), beside what the two models had at the same soundings. TROPESS files arrive days late, and the newest day here is ${nc.newest}, so this is a look back at where the ammonia was and how well the models placed it.`),
+    el("p", { class: "sub" }, `What CrIS on NOAA-20 measured in its early-afternoon passes over the newest ${nd === 1 ? "day" : nd + " days"} in NASA's archive (TROPESS retrieval, NASA JPL), beside what the two models had at the same soundings. TROPESS files arrive days late, and the newest day here is ${nc.newest}, so this is a look back at where the ammonia was and how well the models placed it.` +
+      [["GEOS-CF", nc.geoscf_days], ["CAMS", nc.cams_days]].filter(([, n]) => n != null && nc.tropess_days && n > 0 && n < nc.tropess_days)
+        .map(([name, n]) => ` In this build ${name} is there for ${n} of the ${nc.tropess_days} days only, because its server did not answer for the rest, so its numbers cover fewer soundings.`).join("")),
     el("div", { class: "row" }, seg(kinds, k.id, (v) => { st.sat = v; save(); render(); }, "Gas")),
     hasDots ? el("div", { class: "row" }, seg(NH3V, nv, (v) => { st.nh3view = v; save(); render(); }, "Map style")) : null,
     figure(fig(nv === "dots" ? "sat_nh3_dots" : "sat_nh3")),

@@ -30,6 +30,7 @@ from __future__ import annotations
 import io
 import json
 import sys
+import time
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -97,6 +98,11 @@ def bilinear(lat, lon, field, plat, plon):
     return np.where(ok, v, np.nan)
 
 
+_refused: set = set()         # days for which the server failed to answer, as opposed to days it does not hold
+GEOSCF_RETRIES = 2            # more tries for such days, after a pause
+GEOSCF_WAIT = 40.0            # seconds
+
+
 def geoscf_day(day: datetime, t_lo: float, t_hi: float) -> dict | None:
     """GEOS-CF tropospheric NH3 column over the lower 48 for the hourly means from the one that
     holds ``t_lo`` to the one that holds ``t_hi``. Cached per day."""
@@ -123,33 +129,56 @@ def geoscf_day(day: datetime, t_lo: float, t_hi: float) -> dict | None:
             q = f"tropcol_nh3.tropcol_nh3[{i0}:{i1}][{y0}:{y1}][{x0}:{x1}]".replace("[", "%5B").replace("]", "%5D")
             a = _dap_arrays(fetch.http_get(url + ".dods?" + q, tries=3, timeout=180))["tropcol_nh3"]
         except Exception as e:  # noqa: BLE001
-            print(f"nh3check: GEOS-CF {source} for {day:%-d %b} failed ({type(e).__name__}: {e})")
+            print(f"nh3check: GEOS-CF {source} for {day:%-d %b} failed ({type(e).__name__}: {str(e)[:300]})")
+            _refused.add(day)
             continue
         a = np.where(np.abs(a) > 1e14, np.nan, a).reshape(i1 - i0 + 1, y1 - y0 + 1, x1 - x0 + 1).astype("f4")
         d = {"hours": np.arange(h_lo, h_hi + 1), "nh3": a, "source": np.array(source),
              "lat": (np.arange(y0, y1 + 1) * 0.25 - 90).astype("f8"), "lon": (np.arange(x0, x1 + 1) * 0.25 - 180).astype("f8")}
         cache.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(cache, **d)
+        _refused.discard(day)
         return d
     return None
 
 
-def geoscf_at(days: list[datetime], s: dict) -> np.ndarray:
-    """GEOS-CF at every sounding: the hourly mean that holds its time, at its place."""
+def geoscf_at(days: list[datetime], s: dict, retries: int = GEOSCF_RETRIES, wait: float = GEOSCF_WAIT) -> np.ndarray:
+    """GEOS-CF at every sounding: the hourly mean that holds its time, at its place.
+    A day the server failed to answer for is asked for again after a pause, so that one refused
+    connection does not leave that day out of the comparison."""
     out = np.full(len(s["t"]), np.nan)
-    for n, day in enumerate(days):
+    hour = (s["t"] // 3600).astype(int)
+
+    def one(n: int) -> None:
         m = s["day"] == n
         if not m.any():
-            continue
-        g = geoscf_day(day, float(s["t"][m].min()), float(s["t"][m].max()))
+            return
+        g = geoscf_day(days[n], float(s["t"][m].min()), float(s["t"][m].max()))
         if g is None:
-            continue
-        hour = (s["t"] // 3600).astype(int)
+            return
         for k, h in enumerate(g["hours"]):
             mm = m & (hour == h)
             if mm.any():
                 out[mm] = bilinear(g["lat"], g["lon"], g["nh3"][k], s["lat"][mm], s["lon"][mm])
+
+    for n in range(len(days)):
+        one(n)
+    for _ in range(retries):
+        again = [n for n, d in enumerate(days) if d in _refused]
+        if not again:
+            break
+        print(f"nh3check: GEOS-CF did not answer for {len(again)} of {len(days)} days; asking again in {wait:.0f} s", flush=True)
+        time.sleep(wait)
+        fetch._down.clear()               # the earlier failures must not stop these requests at once
+        fetch._throttled.clear()
+        for n in again:
+            one(n)
     return out
+
+
+def days_with(days: list[datetime], s: dict, v: np.ndarray) -> int:
+    """How many of the days have a value of ``v`` at any of their soundings."""
+    return int(sum(bool(np.isfinite(v[s["day"] == n]).any()) for n in range(len(days)) if (s["day"] == n).any()))
 
 
 def cams_times(ds, v) -> tuple[np.ndarray, list[str]]:
@@ -449,9 +478,12 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
         if len(days) > 1 else f"{days[0].day} {days[0]:%b}"
     block = {"days": [f"{d:%Y-%m-%d}" for d in days], "label": label, "newest": f"{days[-1]:%a} {days[-1].day} {days[-1]:%b}",
              "detect": DETECT, "min_n": MIN_N, "soundings": int(len(s["t"])), "smooth_km": SMOOTH_KM, "few": FEW,
-             "geoscf": bool(np.isfinite(g).any()), "cams": bool(np.isfinite(c).any()), "domains": {}}
+             "geoscf": bool(np.isfinite(g).any()), "cams": bool(np.isfinite(c).any()),
+             "tropess_days": days_with(days, s, s["col"]), "geoscf_days": days_with(days, s, g), "cams_days": days_with(days, s, c),
+             "domains": {}}
     print(f"nh3check: {len(days)} days ({label}), {len(s['t'])} daytime soundings over the lower 48, "
-          f"GEOS-CF {'yes' if block['geoscf'] else 'no'}, CAMS {'yes' if block['cams'] else 'no'}", flush=True)
+          f"GEOS-CF {'yes' if block['geoscf'] else 'no'} ({block['geoscf_days']} days), "
+          f"CAMS {'yes' if block['cams'] else 'no'} ({block['cams_days']} days)", flush=True)
     for dom in BRIEF_DOMAINS:
         info = brief["domains"][dom.key]
         w, e, so, n = dom.extent
