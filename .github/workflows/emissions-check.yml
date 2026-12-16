@@ -1,0 +1,40 @@
+# Checks the CAMS emission inventories (the emissions behind the ECMWF model): lists what the
+# Atmosphere Data Store offers, downloads farm ammonia and soil NO for one month, keeps the lower 48
+# and prints that small file to the log as text. Runs only when started by hand.
+# Needs the repository secret ADS_API_KEY.
+name: Check CAMS emissions
+on:
+  workflow_dispatch:
+    inputs:
+      month:
+        description: "Month as YYYYMM. Empty means this month."
+        required: false
+permissions:
+  contents: read
+jobs:
+  emissions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install "cdsapi>=0.7.4" "netCDF4>=1.7" "numpy>=2.0" "requests>=2.31"
+      - name: What the store offers
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+        run: python -m farmflux.camsemis check
+      - name: Download one month for the lower 48
+        env:
+          ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
+          MONTH: ${{ inputs.month }}
+        run: |
+          case "$MONTH" in (*[!0-9]*) echo "month must be digits"; exit 2;; esac
+          python -m farmflux.camsemis fetch $MONTH
+          df -h . | tail -1
+      - name: Print a packed copy to the log
+        env:
+          MONTH: ${{ inputs.month }}
+        run: python -m farmflux.camsemis pack $MONTH
