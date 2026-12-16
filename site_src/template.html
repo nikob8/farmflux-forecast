@@ -286,7 +286,11 @@ const bundleText = (b, back) => {
   const km = b.km_min === b.km_max ? `${b.km_med} km` : `${b.km_med} km typical, ${b.km_min} to ${b.km_max}`;
   return `${lead}; ${km}` + (b.left_map ? `; ${b.left_map === b.n ? "all" : b.left_map} leave the map, so farther than this` : "");
 };
-const TVIEW = [{ id: "grid", name: "Grid across each box" }, { id: "centre", name: "Box centre, wind sources compared" }];
+const TVIEW = [{ id: "grid", name: "Grid across each box" }, { id: "centre", name: "Box centre, wind sources compared" }, { id: "height", name: "With height" }];
+const metres = (v) => (v == null ? "–" : `${Math.round(v).toLocaleString("en-US")} m`);
+// one end of a path with height: how high the air is there and where that is from the box centre
+const endText = (x, back) => (!x || !x.ok ? "–" : `${metres(x.end_m)}` + (x.dir ? `, ${x.km} km to the ${x.dir}` : `, within ${Math.max(x.km, 15)} km`) +
+  (x.complete ? "" : ` (the path ends ${x.hours} h ${back ? "back" : "on"})`));
 // the grid maps hour by hour: play, step or drag; `onshow(frame)` redraws what depends on the hour
 function pathPlayer(frames, start, onshow) {
   let k = start, timer = null;
@@ -413,7 +417,11 @@ function chemistry() {
     const cd = (ch && ch.days[day]) || {}, td = tj && tj.days[day], cm = B.cams && B.cams.status === "ok" && B.cams.domains[d.key];
     const row = (t, cells) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...cells.map((c) => el("td", {}, c)));
     let head = [], rows = [], sub = "", shown = fig(`${p.id}_d${day}`), player = null, subNode = null, bodyNode = null, hint = "";
-    const views = p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`);
+    const t3 = B.traj3d && B.traj3d.domains[d.key] && B.traj3d.domains[d.key].days[day];
+    const hasGrid = p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`), hasHeight = p.id === "traj" && t3 && fig(`traj3d_d${day}`);
+    const tviews = TVIEW.filter((v) => (v.id === "grid" ? hasGrid : v.id === "height" ? hasHeight : p.id === "traj" && td));
+    const tview = (tviews.find((v) => v.id === st.tview) || tviews[0] || {}).id;
+    const views = tviews.length > 1;
     if (p.id === "nitrogen" && cd.nitrogen) {
       head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³"];
       rows = d.targets.map((t) => { const r = cd.nitrogen[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an")]); });
@@ -431,7 +439,17 @@ function chemistry() {
       head = ["Target box", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
       rows = d.targets.map((t) => { const a = cd.aerosol[t.key], r = (cd.nitrogen || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
       sub = "Box mean, with the highest grid value in brackets, 8 m above the ground. A model fire is a 3 km grid cell where the RRFS burns at 5 MW or more.";
-    } else if (p.id === "traj" && td && td.grid && fig(`trajgrid_d${day}`) && st.tview !== "centre") {
+    } else if (p.id === "traj" && tview === "height") {
+      shown = fig(`traj3d_d${day}`);
+      const T3 = B.traj3d, bh = T3.back_hours, fh = T3.fwd_hours;
+      head = ["Target box", "Starts at", `${bh} hours before`, "Lowest and highest on the way in", `${fh} hours after`, "In the model's boundary layer on the way in"];
+      rows = d.targets.flatMap((t) => { const list = t3.targets[t.key] || [];
+        return list.map((x, i) => el("tr", {}, i === 0 ? el("td", { rowspan: String(list.length) }, el("b", {}, t.key), " " + t.name) : null,
+          el("td", {}, metres(x.start_m)), el("td", {}, endText(x.back, true)),
+          el("td", {}, x.back && x.back.ok ? `${metres(x.back.low_m)} to ${metres(x.back.high_m)}` : "–"), el("td", {}, endText(x.fwd, false)),
+          el("td", {}, x.back && x.back.in_pbl != null ? `${x.back.in_pbl}% of the time` : "–"))); });
+      sub = `Paths start ${T3.start_m.slice(0, -1).map((m) => m.toLocaleString("en-US")).join(", ")} and ${T3.start_m[T3.start_m.length - 1].toLocaleString("en-US")} m above the ground over the centre of each box at ${t3.time}, and follow the GFS wind in three dimensions ${bh} hours back and ${fh} hours on: the horizontal wind and the model's own rising and sinking motion on 17 pressure levels, every 3 hours (${T3.run} run). The panels under the maps show the height of each path against local time, with the start at the vertical line. Heights are above the ground under the path, so a line also moves when the ground under the air rises or falls away. The grey band is the model's boundary layer under the lowest path: air inside it is stirred with air from the surface, where the emissions are, and air above it is not. One path stands for the mean flow at its height, with no mixing or spreading, so this is a first look and not a HYSPLIT or STILT run.`;
+    } else if (p.id === "traj" && tview === "grid") {
       shown = fig(`trajgrid_d${day}`);
       const g = td.grid, bh = B.traj.back_hours, fh = B.traj.fwd_hours;
       const frames = (g.hours || []).filter((x) => fig(x.fig));
@@ -460,7 +478,7 @@ function chemistry() {
     out.push(el("section", { class: "card" },
       el("h2", {}, shown.title),
       el("div", { class: "row" }, seg(avail, p.id, (v) => { st.cprod = v; save(); render(); }, "Product")),
-      views ? el("div", { class: "row" }, seg(TVIEW, st.tview === "centre" ? "centre" : "grid", (v) => { st.tview = v; save(); render(); }, "Start points")) : null,
+      views ? el("div", { class: "row" }, seg(tviews, tview, (v) => { st.tview = v; save(); render(); }, "Start points")) : null,
       el("div", { class: "row" }, seg(d.days.map((x) => ({ id: x.day, name: `Day ${x.day} · ${x.label}`, disabled: !has(x.day) })), day, (v) => { st.cday = v; save(); render(); }, "Day"),
         el("span", { class: "sub" }, "Left and right arrow keys change the day.")),
       hint ? el("p", { class: "sub" }, hint) : null,

@@ -17,6 +17,8 @@ OUT="out/${CYCLE}"
 # 3c. chemistry (GEOS-CF nitrogen species, smoke, dust, particles) and air paths from model winds
 "$PY" -m farmflux.chem "$CYCLE" "$OUT" || echo "chemistry step failed, continuing"
 "$PY" -m farmflux.traj "$CYCLE" "$OUT" || echo "air path step failed, continuing"
+# 3d2. air paths with height: downloads GFS winds, vertical motion and heights on pressure levels (about 2.5 GB read, 0.3 GB kept)
+"$PY" -m farmflux.traj3d "$CYCLE" "$OUT" || echo "paths with height failed, continuing"
 # 3d. CAMS beside GEOS-CF. Uses a run already in data/cams, or downloads it when ADS_API_KEY is set; otherwise left out.
 "$PY" -m farmflux.cams build "$CYCLE" "$OUT" || echo "CAMS step failed, continuing"
 # 3e. satellite check: TEMPO and TROPOMI NO2 and formaldehyde beside GEOS-CF (and CAMS when its columns are in data/satcheck)
