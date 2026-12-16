@@ -341,9 +341,36 @@ def _cf_axis(url: str) -> tuple[datetime, int]:
     return t0, int(re.search(r'grads_size "(\d+)"', block).group(1))
 
 
+CF_WAITS = (45, 90, 150)        # seconds between tries when NASA's server does not answer
+_cf = {"failed": False, "gave_up": False}
+
+
+def geoscf_patient(when: datetime, folder: Path, waits: tuple = CF_WAITS, sleep=time.sleep) -> dict | None:
+    """``geoscf``, asked again after a pause while the server fails to answer.
+
+    NASA's server sometimes shuts a build machine out for a few minutes. A column that neither the
+    forecast nor the analysis holds is not a failure and is not asked for again. Once every try has
+    failed, later calls in the same run ask only once."""
+    cf = _try(geoscf, when, folder)
+    for wait in (() if _cf["gave_up"] else waits):
+        if cf is not None or not _cf["failed"]:
+            break
+        print(f"satcheck: GEOS-CF did not answer; asking again in {wait:g} s", flush=True)
+        sleep(wait)
+        fetch._down.clear()               # the earlier failures must not stop these requests at once
+        fetch._throttled.clear()
+        _cf_axis.cache_clear()
+        cf = _try(geoscf, when, folder)
+    if cf is None and _cf["failed"]:
+        _cf["gave_up"] = True
+    return cf
+
+
 def geoscf(when: datetime, folder: Path) -> dict | None:
     """Tropospheric NO2 and formaldehyde columns for the hour that holds ``when``."""
     from .chem import _dap_arrays
+
+    _cf["failed"] = False
 
     stamp = when.replace(minute=30, second=0, microsecond=0)
     cache = folder / f"geoscf_{stamp:%Y%m%d%H%M}.npz"
@@ -363,6 +390,7 @@ def geoscf(when: datetime, folder: Path) -> dict | None:
             arr = _dap_arrays(fetch.http_get(url + ".dods?" + ",".join(parts).replace("[", "%5B").replace("]", "%5D"),
                                              tries=3, timeout=180))
         except Exception as e:  # noqa: BLE001
+            _cf["failed"] = True
             print(f"satcheck: GEOS-CF {source} failed ({type(e).__name__}: {e})")
             continue
         out = {k: np.where(np.abs(arr[v]) > 1e14, np.nan, arr[v]).reshape(y1 - y0 + 1, x1 - x0 + 1).astype("f4")
@@ -710,12 +738,7 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
                 when, seen_by = seen[0]["time"], "tropomi"
         clocks = [_clock(dom, p["time"]) for p in sorted(seen, key=lambda p: p["time"])]
         pass_text = ("pass near " + clocks[0]) if len(clocks) == 1 else ("passes near " + " and ".join(clocks)) if clocks else "no data"
-        cf = _try(geoscf, when, folder)
-        if cf is None:                       # NASA's server sometimes shuts a build machine out for a few minutes
-            time.sleep(45)
-            fetch._down.clear()
-            _cf_axis.cache_clear()
-            cf = _try(geoscf, when, folder)
+        cf = geoscf_patient(when, folder)
         ca = _try(cams_at, day, when)
         rec = {"pass": _clock(dom, when), "pass_utc": f"{when:%H:%MZ}", "pass_from": seen_by, "passes": clocks,
                "geoscf": ({"source": cf["source"], "run": cf["run"],

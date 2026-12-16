@@ -255,6 +255,23 @@ def fetch_cams(days: list[datetime]) -> Path | None:
     return T.DIR / CAMS_FILE
 
 
+def cams_on_disk(days: list[datetime], path: Path | None = None) -> list[datetime]:
+    """The days among ``days`` whose every CAMS step is already in the saved file.
+
+    A page build keeps this file from the build before (see the workflow), so a slow day at the
+    CAMS store cannot take the CAMS panel away: the request is skipped when the file has all the
+    days, and when a new request fails the days the file does have are still used."""
+    path = path or T.DIR / CAMS_FILE
+    if not path.exists():
+        return []
+    try:
+        have = {int(round(float(t))) for t in np.load(path)["times"]}
+    except Exception:  # noqa: BLE001  (a damaged file counts as no file)
+        return []
+    return [d for d in days
+            if all(int((d + timedelta(hours=int(h))).timestamp()) in have for h in CAMS_LEADS)]
+
+
 def fetch_cams_within(days: list[datetime], minutes: float, command: list[str] | None = None) -> None:
     """``fetch_cams`` in a child process that is stopped after ``minutes``.
 
@@ -546,12 +563,18 @@ def fetch_all(ndays: int, end: datetime | None, cams_wait: float = CAMS_WAIT) ->
         try:
             from . import cams as C
 
-            if C.key():
+            kept = cams_on_disk(got)
+            if len(kept) == len(got):
+                print(f"nh3check: CAMS ammonia for all {len(got)} days is already on disk, so no new request")
+            elif C.key():
                 fetch_cams_within(got, cams_wait)
             else:
                 print("No ADS_API_KEY in the environment, so the ammonia check goes without CAMS.")
         except Exception as e:  # noqa: BLE001
-            print(f"nh3check: CAMS download failed ({type(e).__name__}: {e}); the check goes without CAMS")
+            kept = cams_on_disk(got)
+            print(f"nh3check: CAMS download failed ({type(e).__name__}: {e}); "
+                  + (f"the check uses the {len(kept)} of {len(got)} days kept from an earlier build" if kept
+                     else "the check goes without CAMS"))
     return got
 
 

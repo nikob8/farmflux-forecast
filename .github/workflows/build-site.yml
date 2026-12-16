@@ -67,7 +67,16 @@ jobs:
         run: python -m farmflux.camsemis fetch-cycle "$CYCLE" || echo "CAMS emission inventory failed, continuing"
       # The only step that sees the Earthdata token. It downloads the newest week of TROPESS ammonia soundings
       # and the CAMS ammonia columns for those days. Without the secrets it prints a note and the check is left out.
-      # The CAMS store can be slow for days this old: after 8 minutes the build goes on without CAMS in this check.
+      # The CAMS store can be slow for days this old: after 8 minutes the build goes on with the days kept from an
+      # earlier build, or without CAMS in this check when there are none.
+      # The CAMS ammonia columns for the ammonia check are kept between builds. Every build of a day asks for the same
+      # week, so a build that finds all its days in the kept file sends no request, and a slow day at the store
+      # cannot take the CAMS panel away. The file holds published CAMS data only.
+      - uses: actions/cache@v4
+        with:
+          path: data/tropess/cams_nh3.npz
+          key: nh3cams-v1-${{ github.run_id }}
+          restore-keys: nh3cams-v1-
       - name: Download TROPESS ammonia
         env:
           EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}

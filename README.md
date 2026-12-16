@@ -143,7 +143,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `deck/build_deck.js` | weather slides from `brief.json` |
 | `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
-| `.github/workflows/build-site.yml` | builds on GitHub when started by hand, and once when the repository is made public; publishes to Pages; daily schedule is switched off |
+| `.github/workflows/build-site.yml` | builds on GitHub when started by hand, and once when the repository is made public; publishes to Pages; daily schedule is switched off. It keeps two small files between builds: the month of the CAMS emission inventory and the CAMS ammonia columns of the ammonia check, so a slow day at the CAMS store does not remove them from the page |
 | `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log; given a satellite-check day instead, it downloads only the few fields that check uses |
 | `.github/workflows/emissions-check.yml` | started by hand: lists what the CAMS emission inventories offer, downloads farm ammonia and soil NO for one month and prints the lower-48 copy to its log |
 | `.github/workflows/tropess-check.yml` | started by hand: lists the TROPESS days in the archive, downloads one day (or several, with the CAMS ammonia columns) and prints the lower-48 soundings to its log |
