@@ -24,7 +24,8 @@ OUT="out/${CYCLE}"
 # 3d. CAMS beside GEOS-CF. Uses a run already in data/cams, or downloads it when ADS_API_KEY is set; otherwise left out.
 "$PY" -m farmflux.cams build "$CYCLE" "$OUT" || echo "CAMS step failed, continuing"
 # 3e. satellite check: TEMPO and TROPOMI NO2 and formaldehyde beside GEOS-CF (and CAMS when its columns are in data/satcheck)
-"$PY" -m farmflux.satcheck build "$OUT" ${AT:+--at "$AT"} || echo "satellite check failed, continuing"
+#     SATCHECK_DAY (YYYYMMDD) fixes the satellite day, so a build that downloaded CAMS for that day earlier draws the same day.
+"$PY" -m farmflux.satcheck build "$OUT" ${AT:+--at "$AT"} ${SATCHECK_DAY:+--day "$SATCHECK_DAY"} || echo "satellite check failed, continuing"
 # 3f. ammonia check: the newest week of TROPESS CrIS soundings in data/tropess beside GEOS-CF and CAMS. To download them first
 #     (needs EARTHDATA_TOKEN, and ADS_API_KEY for the CAMS part): python -m farmflux.nh3check fetch
 "$PY" -m farmflux.nh3check build "$OUT" || echo "ammonia check failed, continuing"

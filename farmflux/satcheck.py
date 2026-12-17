@@ -3,6 +3,7 @@
     python -m farmflux.satcheck build out/2026121512                  # newest complete satellite day
     python -m farmflux.satcheck build out/2026121512 --day 20261214   # a chosen day
     python -m farmflux.satcheck fetch-cams [--day 20261214]           # needs ADS_API_KEY
+    python -m farmflux.satcheck day                                   # print the newest complete satellite day
     python -m farmflux.satcheck pack-cams [--day 20261214]            # print the CAMS columns to a log
     python -m farmflux.satcheck unpack-cams job.log                   # read them back from a saved log
 
@@ -124,7 +125,11 @@ class Cells:
 
 def sat_day(now: datetime) -> datetime:
     """The newest day whose afternoon passes are complete in both near-real-time feeds:
-    the California pass ends near 22 UTC and the files follow about three hours later."""
+    the California pass ends near 22 UTC and the files follow about three hours later.
+
+    The answer changes at 01:30 UTC. A build that downloads CAMS in one step and draws in a later
+    one must ask once and pass the day on (``--day``), or the two steps can straddle that minute
+    and work on different days."""
     d = now.astimezone(UTC) - timedelta(hours=25, minutes=30)
     return datetime(d.year, d.month, d.day, tzinfo=UTC)
 
@@ -594,6 +599,19 @@ def cams_at(day: datetime, when: datetime) -> dict | None:
     return out
 
 
+def cams_missing(day: datetime, when: datetime) -> str:
+    """One line for the log on why ``cams_at`` had nothing, so a build without CAMS explains itself."""
+    path = SAT_DIR / f"{day:%Y%m%d}" / CAMS_FILE
+    if path.exists():
+        t = np.load(path)["times"]
+        a, b = (datetime.fromtimestamp(float(x), UTC) for x in (t[0], t[-1]))
+        return (f"the CAMS columns for {day:%-d %b} run from {a:%-d %b %HZ} to {b:%-d %b %HZ}, "
+                f"which does not hold the pass at {when:%-d %b %H:%MZ}")
+    have = sorted(p.parent.name for p in SAT_DIR.glob(f"*/{CAMS_FILE}"))
+    return (f"no CAMS columns on disk for {day:%-d %b}"
+            + (f" (on disk: {', '.join(have[-3:])})" if have else " (none on disk for any day)"))
+
+
 def pack_cams(day: datetime) -> bool:
     """Print the saved columns to the log as text. Three significant digits are plenty for a map."""
     path = SAT_DIR / f"{day:%Y%m%d}" / CAMS_FILE
@@ -740,6 +758,8 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
         pass_text = ("pass near " + clocks[0]) if len(clocks) == 1 else ("passes near " + " and ".join(clocks)) if clocks else "no data"
         cf = geoscf_patient(when, folder)
         ca = _try(cams_at, day, when)
+        if ca is None:
+            print(f"satcheck {dom.key}: {cams_missing(day, when)}", flush=True)
         rec = {"pass": _clock(dom, when), "pass_utc": f"{when:%H:%MZ}", "pass_from": seen_by, "passes": clocks,
                "geoscf": ({"source": cf["source"], "run": cf["run"],
                            "hour": _clock(dom, when.replace(minute=0, second=0, microsecond=0), 60)} if cf else None),
@@ -809,14 +829,16 @@ def _opt(argv: list[str], name: str) -> str | None:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("build", "fetch-cams", "pack-cams", "unpack-cams"):
+    if not argv or argv[0] not in ("build", "fetch-cams", "pack-cams", "unpack-cams", "day"):
         print(__doc__)
         return 2
     at = _opt(argv, "--at")
     now = datetime.strptime(at, "%Y%m%d%H%M").replace(tzinfo=UTC) if at else datetime.now(UTC)
     d = _opt(argv, "--day")
     day = datetime.strptime(d, "%Y%m%d").replace(tzinfo=UTC) if d else sat_day(now)
-    if argv[0] == "build":
+    if argv[0] == "day":
+        print(f"{day:%Y%m%d}")
+    elif argv[0] == "build":
         build(Path(argv[1]), day, now)
     elif argv[0] == "fetch-cams":
         if (SAT_DIR / f"{day:%Y%m%d}" / CAMS_FILE).exists():

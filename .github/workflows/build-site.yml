@@ -68,8 +68,12 @@ jobs:
           timeout 180 python -m farmflux.cams queue || echo "could not read the queue, continuing"
           python -m farmflux.nh3check fetch || echo "TROPESS download failed, continuing without the ammonia check"
       # The CAMS run of the cycle and the CAMS fields of the satellite check are the same for every build of a day.
-      - name: Date for the kept CAMS files
-        run: echo "TODAY=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+      # The satellite check's day is chosen once here and used by the download and by the drawing step. Chosen
+      # separately in each, the two can fall on either side of 01:30 UTC, when the newest complete day changes.
+      - name: Date for the kept CAMS files, and the satellite check's day
+        run: |
+          echo "TODAY=$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+          echo "SATCHECK_DAY=$(python -m farmflux.satcheck day)" >> "$GITHUB_ENV"
       - uses: actions/cache@v4
         with:
           path: |
@@ -84,7 +88,7 @@ jobs:
         run: |
           python -m farmflux.cams fetch-cycle "$CYCLE" || echo "CAMS download failed, continuing"
           # the few CAMS fields the satellite check compares with TEMPO and TROPOMI
-          python -m farmflux.satcheck fetch-cams || echo "CAMS download for the satellite check failed, continuing"
+          python -m farmflux.satcheck fetch-cams ${SATCHECK_DAY:+--day "$SATCHECK_DAY"} || echo "CAMS download for the satellite check failed, continuing"
       # The published CAMS emission inventories (a stand-in for the ECMWF model's emissions), from the same store. The ammonia file is 665 MB
       # for a year and changes rarely, so the small lower-48 copy of the month is kept between builds.
       - name: Month of the emission inventory
