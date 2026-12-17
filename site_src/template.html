@@ -265,7 +265,7 @@ function detail() {
       el("div", {}, el("dt", {}, "Clouds"), el("dd", {}, pill(c.C.cat), ` low cloud ${r0(c.C.lcc)}%` + (c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : "") + (c.C.cu ? ", fair-weather cumulus flag" : ""))),
       el("div", {}, el("dt", {}, "Wind"), el("dd", {}, pill(c.W.cat), ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
       el("div", {}, el("dt", {}, "Temperature"), el("dd", {}, `${c.T.label || "–"}, maximum ${f1(c.T.tmax)} °C` + (c.T.tsoil != null ? `, soil ${f1(c.T.tsoil)} °C` : ""))),
-      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_obs != null ? `, ${f1(c.S.rain_obs)} mm of precipitation observed in the ${c.S.obs_hours} h before the model run` : "") + (c.S.rain_prior != null ? (c.S.rain_obs != null ? ` and ${f1(c.S.rain_prior)} mm forecast in the ${c.S.prior_hours} h after it, up to the window` : `, ${f1(c.S.rain_prior)} mm of precipitation forecast in the ${c.S.prior_hours} h before the window`) : "")))),
+      el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null || c.S.rain_obs != null ? `, precipitation in the ${B.thresholds.s_precip_lookback_h} h before the window: ` + (c.S.rain_obs != null ? `${f1(c.S.rain_obs)} mm measured before the model run and ${f1(c.S.rain_prior ?? 0)} mm forecast after it` : `${f1(c.S.rain_prior)} mm, all of it forecast`) : "")))),
     rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Precip, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
 }
 
@@ -292,20 +292,21 @@ function soilTable(d, day) {
   if (!rows.length) return [];
   const mm = (x) => (x == null ? "–" : x < 0.05 ? "0" : f1(x));
   const pill = (cat, txt) => el("span", { class: "pill s" + cat }, txt);
-  const lead = (rows.find(([, s]) => s.prior_hours) || [null, {}])[1].prior_hours;
+  const fc = od.fcst_hours ?? (rows.find(([, s]) => s.prior_hours) || [null, {}])[1].prior_hours;
   const head = ["Target box", "Soil state", "Soil temperature, warmest in the window, °C", `Coldest in the ${th.s_thaw_lookback_h} h before, °C`, "Soil moisture, m³/m³",
-    "Already fell, mm (observed)", `Share of the box with ${th.recent_rain_mm} mm or more observed, %`, "Still to come, mm (forecast)", `Together in the ${L} h, mm`];
+    "Measured before the model run, mm", `Share of the box with ${th.recent_rain_mm} mm or more measured, %`, "Forecast after the model run, mm", `Both together (${L} h), mm`];
   const body = rows.map(([t, s]) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
     el("td", {}, s.cat != null ? pill(s.cat, s.label) : s.label),
     el("td", {}, f1(s.tsoil_max ?? s.tsoil)), el("td", {}, f1(s.tsoil_before)), el("td", {}, s.soilw == null ? "–" : s.soilw.toFixed(2)),
     el("td", {}, mm(s.rain_obs)), el("td", {}, s.rain_obs == null ? "–" : r0(s.obs_share)),
     el("td", {}, mm(s.rain_prior)), el("td", {}, mm(s.rain_before ?? s.rain_prior))));
-  const fell = od.boxes ? `For this day the first ${od.hours} of those hours were over when the model run started (${o.run_label}) and are measured: "Already fell" is NOAA's radar and gauge analysis (MRMS) from ${od.start_label} to then, and the share says how widespread it was. "Still to come" is the forecast for the remaining ${lead} hours.`
-    : od.hours > 0 ? `For this day the first ${od.hours} of those hours were over when the model run started, but the observed analysis could not be read for this build, so "Already fell" is empty and only the forecast for the remaining ${lead} hours counts.`
-    : `For this day all of those hours come after the model run (${o.run_label || "the start of the forecast"}), so nothing measured counts yet and "Still to come" is the forecast for all ${lead} of them. What has fallen so far is on the Day 1 figure.`;
+  const period = od.from_label ? `The soil rule looks at the ${L} hours before this day's flight window: from ${od.from_label} to ${od.to_label}.` : `The soil rule looks at the ${L} hours before this day's flight window.`;
+  const split = od.boxes ? `The model run started at ${o.run_label}. "Measured" is what fell before that start (NOAA radar and gauge analysis, ${od.hours} hours). "Forecast" is what the model expects after it (${fc} hours).`
+    : od.hours > 0 ? `The model run started at ${o.run_label}. The ${od.hours} hours before that start would be measured, but the radar and gauge analysis could not be read for this build, so "Measured" is empty and only the forecast for the ${fc} hours after it counts.`
+    : `All of that comes after the start of the model run (${o.run_label || "the start of the forecast"}), so nothing is measured yet and "Measured" is empty. What has fallen so far is on the Day 1 figure.`;
   return [el("h3", {}, `The soil and the precipitation in the ${L} hours before the flight window, box by box`),
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body))),
-    el("p", { class: "sub" }, `Box means. The S column looks at the precipitation of the ${L} hours before each day's flight window, the same length for every day. ${fell} Both are liquid equivalent, so snow counts by the water in it. In the draft table, frozen or thawing soil decides S first. Otherwise ${th.recent_rain_mm} mm or more together gives "recent precip", and less than that leaves the soil moisture to decide between dry, moist and wet.`)];
+    el("p", { class: "sub" }, `Box means. ${period} ${split} Amounts are rain plus the water in snow. In the draft table, frozen or thawing soil decides S first. Otherwise ${th.recent_rain_mm} mm or more in "Both together" gives "recent precip", and less than that leaves the soil moisture to decide between dry, moist and wet.`)];
 }
 function maps() {
   const d = dom();

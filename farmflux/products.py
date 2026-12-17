@@ -203,6 +203,9 @@ def soil(run: Run, cycle, day: int, out: Path, obs: dict | None = None):
     L = M.Layout(dom, 4)
     t = panel_times(cycle, dom, day)[1]
     lb = lookback(cycle, dom, day)
+
+    def span(a, b):     # "from Mon 14 Dec, 9 am to Wed 16 Dec, 6 am CST"
+        return f"from {fmt_local(dom, a).rsplit(' ', 1)[0]} to {fmt_local(dom, b)}"
     ax = L.axes[0]
     M.base(ax, dom)
     M.fill(ax, run, run.get("tsoil_c", t), S.TEMP_CMAP, S.TEMP_NORM)
@@ -215,19 +218,19 @@ def soil(run: Run, cycle, day: int, out: Path, obs: dict | None = None):
     ax = L.axes[2]
     M.base(ax, dom)
     if lb["obs_hours"] <= 0:
-        M.tag(ax, "Precipitation that fell", f"none counts: the {TH.s_precip_lookback_h} h before this window are all forecast")
+        M.tag(ax, "Precipitation already measured", f"none yet: this day's {TH.s_precip_lookback_h} hours start after the model run")
     elif obs is not None:
         g, mm = mrms.grid(dom, obs)
         M.fill(ax, g, mm, S.RAIN_CMAP, S.RAIN_NORM, mask_below=0.25)
-        M.tag(ax, "Precipitation that fell", f"observed, {obs['hours']} h to {fmt_local(dom, obs['end'])}")
+        M.tag(ax, "Precipitation already measured", span(lb["start"], lb["run"]))
     else:
-        M.tag(ax, "Precipitation that fell", "no observed analysis in this build")
+        M.tag(ax, "Precipitation already measured", "the analysis could not be read for this build")
     ax = L.axes[3]
     M.base(ax, dom)
     acc = run.accum(lb["fcst_from"], lb["end"]) if lb["fcst_hours"] > 0 else None
     if acc is not None:
         M.fill(ax, run, acc, S.RAIN_CMAP, S.RAIN_NORM, mask_below=0.25)
-    M.tag(ax, "Precipitation still to come", f"forecast, {lb['fcst_hours']} h to {fmt_local(dom, lb['end'])}")
+    M.tag(ax, "Precipitation still forecast", span(lb["fcst_from"], lb["end"]))
     L.bar(0.012, 0.225, S.TEMP_CMAP, S.TEMP_NORM, "Soil temperature (°C); black line marks 0 °C",
           ticks=S.TEMP_LEVELS[::4], extend="both")
     L.bar(0.262, 0.225, S.SOILW_CMAP, S.SOILW_NORM, "Volumetric soil moisture (m³/m³)",

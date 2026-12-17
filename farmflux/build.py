@@ -196,10 +196,14 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
             spc = stats.spc_category(ext.get("spc"), t, day)
             obs, obs_num, obs_hours = observed(day, coarse)
             cell = stats.build_cell(models, coarse, rn, spc, obs_num.get(t.key))
-            info["observed_precip"]["days"][str(day)] = {"hours": obs_hours} if obs_hours <= 0 else \
-                {"hours": obs_hours, "missing": True} if obs is None else \
-                {"hours": obs_hours, "start_label": fmt_local(dom, cycle - timedelta(hours=obs_hours)), "kind": obs["kind"],
-                 "pieces": obs["pieces"], "boxes": obs_num}
+            lb = stats.lookback(cycle, dom, day, coarse)
+            rec = {"hours": obs_hours, "fcst_hours": lb["fcst_hours"], "from_label": fmt_local(dom, lb["start"]),
+                   "to_label": fmt_local(dom, lb["end"]), "fcst_from_label": fmt_local(dom, lb["fcst_from"])}
+            if obs_hours > 0 and obs is None:
+                rec["missing"] = True
+            elif obs_hours > 0:
+                rec.update(kind=obs["kind"], pieces=obs["pieces"], boxes=obs_num)
+            info["observed_precip"]["days"][str(day)] = rec
             cells[(t.key, day)] = cell
             info["table"][t.key][str(day)] = cell
     for day in range(1, N_DAYS + 1):
@@ -261,14 +265,21 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
             label = info["days"][day - 1]["label"]
             obs, _, obs_hours = observed(day)
             lb = stats.lookback(cycle, dom, day)
-            add(f"soil_d{day}", "Soil", f"The soil on {label} and the precipitation in the {TH.s_precip_lookback_h} hours before its flight window",
-                rrfs.init_label() + (f" · observed precipitation: NOAA MRMS ({obs['kind']})" if obs is not None else ""),
+            L, run_at = TH.s_precip_lookback_h, fmt_local(dom, cycle)
+            whole = (f"The soil rule looks at the {L} hours before the flight window on {label}: "
+                     f"from {fmt_local(dom, lb['start'])} to {fmt_local(dom, lb['end'])}. ")
+            split = (f"The model run started at {run_at}. Before that start the precipitation is measured (NOAA radar and gauge "
+                     f"analysis, {obs_hours} hours, third map). After it the precipitation is the forecast ({lb['fcst_hours']} hours, fourth map). "
+                     if obs is not None else
+                     f"The model run started at {run_at}. The {obs_hours} hours before that start would be measured, but the radar and gauge "
+                     f"analysis could not be read for this build, so the third map is empty. The fourth map is the forecast for the "
+                     f"{lb['fcst_hours']} hours after it. " if obs_hours > 0 else
+                     f"All of that comes after the start of the model run ({run_at}), so nothing is measured yet and the third map is "
+                     f"empty. The fourth map is the forecast for the whole period. ")
+            add(f"soil_d{day}", "Soil", f"The soil on {label} and the precipitation in the {L} hours before its flight window",
+                rrfs.init_label() + (f" · measured precipitation: NOAA MRMS ({obs['kind']})" if obs is not None else ""),
                 products.soil(rrfs, cycle, day, d_out / f"soil_d{day}.png", obs),
-                (f"The first {obs_hours} of those hours lie before the model run and are measured (radar and gauge analysis). " if obs is not None
-                 else f"The first {obs_hours} of those hours lie before the model run, but the observed analysis could not be read for this build. " if obs_hours > 0
-                 else f"All of those hours lie after the model run, so nothing measured counts yet and all {lb['fcst_hours']} are forecast, to {fmt_local(dom, lb['end'])}. ")
-                + (f"The last {lb['fcst_hours']} are forecast, to {fmt_local(dom, lb['end'])}. " if obs_hours > 0 else "")
-                + "Both are liquid equivalent.")
+                whole + split + "Amounts are rain plus the water in snow.")
 
     # ---- target time series
     times = [cycle + timedelta(hours=h) for h in range(1, 85)]
