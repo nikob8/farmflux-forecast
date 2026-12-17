@@ -264,8 +264,9 @@ def fetch_newest(now: datetime | None = None, days: int = DAYS) -> dict | None:
     if d is None:
         return None
     save(d)
+    d = load()
     print("smap: " + summary(d))
-    return load()
+    return d
 
 
 # ------------------------------------------------------------ for the maps
