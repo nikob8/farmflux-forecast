@@ -15,6 +15,7 @@
   --accent: #8a5a2b; --accent-ink: #ffffff; --chip: #e9edf2;
   --good: #2e9e44; --warn: #f2b90f; --bad: #d8433b; --cu: #3c8dd9;
   --good-soft: #bfe3c6; --warn-soft: #fae7a8; --bad-soft: #f3c3bf;
+  --frame: #8c96a4; --panel: #f4f6f9;
   --paper: #ffffff;
   --display: "Archivo", "Arial Narrow", Arial, sans-serif;
   --body: "IBM Plex Sans", "Segoe UI", Arial, sans-serif;
@@ -24,6 +25,7 @@
     --bg: #0f151d; --surface: #18212c; --ink: #e6ebf1; --muted: #9aa6b4; --line: #2b3745;
     --accent: #d6a36b; --accent-ink: #1c1206; --chip: #222d3a;
     --good-soft: #2c5a39; --warn-soft: #6a5a1c; --bad-soft: #6a2f2b;
+    --frame: #66748a; --panel: #1d2733;
     color-scheme: dark;
   }
 }
@@ -31,6 +33,7 @@
   --bg: #0f151d; --surface: #18212c; --ink: #e6ebf1; --muted: #9aa6b4; --line: #2b3745;
   --accent: #d6a36b; --accent-ink: #1c1206; --chip: #222d3a;
   --good-soft: #2c5a39; --warn-soft: #6a5a1c; --bad-soft: #6a2f2b;
+  --frame: #66748a; --panel: #1d2733;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -70,7 +73,7 @@ table.stop td.name { text-align: left; white-space: nowrap; padding: 6px 10px; b
 table.stop td.name b { font-family: var(--display); font-size: 15px; }
 table.stop td.name span { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
 table.stop td.c { padding: 0; }
-table.stop td.c button { width: 100%; min-width: 34px; height: 36px; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
+table.stop td.c button { width: 100%; min-width: 30px; height: 36px; padding: 0 2px; border: 0; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 13px; }
 .s0 { background: var(--good); color: #fff; } .s1 { background: var(--warn); color: #1c2430; } .s2 { background: var(--bad); color: #fff; }
 .s0.soft { background: var(--good-soft); color: var(--ink); } .s1.soft { background: var(--warn-soft); color: var(--ink); } .s2.soft { background: var(--bad-soft); color: var(--ink); }
 .scu { background: var(--cu); color: #fff; } .sn { background: var(--chip); color: var(--ink); font-weight: 500 !important; }
@@ -100,6 +103,21 @@ table.chem td.name { text-align: left; white-space: nowrap; padding: 6px 10px; b
 table.chem td.name b { font-family: var(--display); font-size: 15px; }
 table.chem td.name span { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
 table.chem td.v { text-align: center; border-radius: 6px; height: 36px; font-weight: 600; font-size: 13px; background: var(--chip); }
+/* day frames (tables with class "days"): one bordered panel around the columns of each day.
+   The gaps between cells move from the table's spacing into the cells, so the borders join up. */
+table.days { border-spacing: 0; }
+table.days th.gap, table.days td.gap { width: 12px; min-width: 12px; }
+table.days td.name { border: solid transparent; border-width: 1.5px 0; background-clip: padding-box; border-radius: 6px / 7.5px; }   /* the chip's own corner is the radius less the clear border */
+table.days th.day { background: var(--panel); border: 1.5px solid var(--frame); border-bottom: 0; border-radius: 10px 10px 0 0; padding-top: 7px; }
+table.days th.g { background: var(--panel); }
+table.days td.g { background: var(--panel); padding: 1.5px; }
+table.days th.gl, table.days td.gl { border-left: 1.5px solid var(--frame); padding-left: 5px; }
+table.days th.gr, table.days td.gr { border-right: 1.5px solid var(--frame); padding-right: 5px; }
+table.days tbody tr:last-child td.g { border-bottom: 1.5px solid var(--frame); padding-bottom: 6px; }
+table.days tbody tr:last-child td.gl { border-bottom-left-radius: 10px; }
+table.days tbody tr:last-child td.gr { border-bottom-right-radius: 10px; }
+table.days tbody tr:last-child td.name { border-bottom-width: 7.5px; border-radius: 6px / 7.5px 7.5px 13.5px 13.5px; }
+table.chem td.vv div { display: flex; align-items: center; justify-content: center; border-radius: 6px; height: 36px; font-weight: 600; font-size: 13px; background: var(--chip); }
 .player { display: flex; flex-direction: column; gap: 10px; }
 .player input[type=range] { flex: 1; min-width: 160px; max-width: 420px; accent-color: var(--accent); }
 .player .ptime { font-variant-numeric: tabular-nums; }
@@ -190,12 +208,15 @@ function statusBtn(cat, text, soft, split, label, key) {
 
 function overview() {
   const d = dom();
-  const tbl = el("table", { class: "stop" });
+  const tbl = el("table", { class: "stop days" });
+  // a cell of a day's group: "gl" and "gr" mark the first and last column, where the day's frame is drawn
+  const edge = (i, n = 5) => " g" + (i === 0 ? " gl" : i === n - 1 ? " gr" : "");
+  const cellTd = (i, kid) => el("td", { class: "c" + edge(i) }, kid);
   const h1 = el("tr", {}, el("th", {}));
   const h2 = el("tr", {}, el("th", {}));
   for (const day of d.days) {
     h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "5" }, `Day ${day.day} · ${day.label}`));
-    h2.append(el("th", { class: "gap" }), ..."PCWTS".split("").map((k) => el("th", {}, k)));
+    h2.append(el("th", { class: "gap" }), ..."PCWTS".split("").map((k, i) => el("th", { class: edge(i).trim() }, k)));
   }
   tbl.append(el("thead", {}, h1, h2));
   const body = el("tbody");
@@ -205,15 +226,15 @@ function overview() {
       const c = (d.table[t.key] || {})[String(day.day)];
       tr.append(el("td", { class: "gap" }));
       const key = `${t.key}|${day.day}`;
-      if (!c) { for (let i = 0; i < 5; i++) tr.append(el("td", { class: "c" }, el("button", { class: "sn", disabled: true }, "–"))); continue; }
+      if (!c) { for (let i = 0; i < 5; i++) tr.append(cellTd(i, el("button", { class: "sn", disabled: true }, "–"))); continue; }
       const soft = c.coarse, w = `${t.name}, day ${day.day}: `;
-      tr.append(el("td", { class: "c" }, statusBtn(c.P.cat, r0(c.P.share), soft, c.P.split, `${w}precipitation ${CAT[c.P.cat] || "no data"}, on ${r0(c.P.share)}% of the box`, key)));
+      tr.append(cellTd(0, statusBtn(c.P.cat, r0(c.P.share), soft, c.P.split, `${w}precipitation ${CAT[c.P.cat] || "no data"}, on ${r0(c.P.share)}% of the box`, key)));
       const cb = c.C.cu ? el("button", { type: "button", class: "scu" + (st.cell === key ? " sel" : ""), title: `${w}fair-weather cumulus flag, low cloud ${r0(c.C.lcc)}%`, onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, "Cu")
         : statusBtn(c.C.cat, r0(c.C.lcc), soft, c.C.split, `${w}clouds ${CAT[c.C.cat] || "no data"}, low cloud ${r0(c.C.lcc)}%`, key);
-      tr.append(el("td", { class: "c" }, cb));
-      tr.append(el("td", { class: "c" }, statusBtn(c.W.cat, r0(c.W.ws), soft, c.W.split, `${w}wind ${CAT[c.W.cat] || "no data"}, ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}`, key)));
-      tr.append(el("td", { class: "c" }, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}maximum temperature ${f1(c.T.tmax)} °C (no judgement)`, key)));
-      tr.append(el("td", { class: "c" }, statusBtn(c.S.cat ?? null, S_SHORT[c.S.label] || "–", soft, false, `${w}soil ${c.S.label || "no data"}${c.S.cat != null ? ", " + CAT[c.S.cat] : ""}`, key)));
+      tr.append(cellTd(1, cb));
+      tr.append(cellTd(2, statusBtn(c.W.cat, r0(c.W.ws), soft, c.W.split, `${w}wind ${CAT[c.W.cat] || "no data"}, ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}`, key)));
+      tr.append(cellTd(3, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}maximum temperature ${f1(c.T.tmax)} °C (no judgement)`, key)));
+      tr.append(cellTd(4, statusBtn(c.S.cat ?? null, S_SHORT[c.S.label] || "–", soft, false, `${w}soil ${c.S.label || "no data"}${c.S.cat != null ? ", " + CAT[c.S.cat] : ""}`, key)));
     }
     body.append(tr);
   }
@@ -617,23 +638,23 @@ function chemistry() {
     const h1 = el("tr", {}, el("th", {})), h2 = el("tr", {}, el("th", {}));
     for (const x of ndays) {
       h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "3" }, `Day ${x.day} · ${x.label}`));
-      h2.append(el("th", { class: "gap" }), el("th", {}, "NH3"), el("th", {}, "NOx"), el("th", {}, "NH3 col."));
+      h2.append(el("th", { class: "gap" }), el("th", { class: "g gl" }, "NH3"), el("th", { class: "g" }, "NOx"), el("th", { class: "g gr" }, "NH3 col."));
     }
     const body = d.targets.map((t) => {
       const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
       for (const x of ndays) {
         const r = ch.days[x.day].nitrogen[t.key] || {};
         tr.append(el("td", { class: "gap" }),
-          el("td", { class: "v", style: tint("nh3", r.nh3), title: `${t.name}, day ${x.day}: ammonia near the surface ${f1(r.nh3)} ppb, highest ${f1(r.nh3_max)} ppb` }, f1(r.nh3)),
-          el("td", { class: "v", style: tint("nox", r.nox), title: `${t.name}, day ${x.day}: NO + NO2 near the surface ${f1(r.nox)} ppb, highest ${f1(r.nox_max)} ppb` }, f1(r.nox)),
-          el("td", { class: "v", style: tint("col", r.nh3_col), title: `${t.name}, day ${x.day}: ammonia column ${f1(r.nh3_col)} × 10¹⁵ molecules per cm²` }, f1(r.nh3_col)));
+          el("td", { class: "vv g gl", title: `${t.name}, day ${x.day}: ammonia near the surface ${f1(r.nh3)} ppb, highest ${f1(r.nh3_max)} ppb` }, el("div", { style: tint("nh3", r.nh3) }, f1(r.nh3))),
+          el("td", { class: "vv g", title: `${t.name}, day ${x.day}: NO + NO2 near the surface ${f1(r.nox)} ppb, highest ${f1(r.nox_max)} ppb` }, el("div", { style: tint("nox", r.nox) }, f1(r.nox))),
+          el("td", { class: "vv g gr", title: `${t.name}, day ${x.day}: ammonia column ${f1(r.nh3_col)} × 10¹⁵ molecules per cm²` }, el("div", { style: tint("col", r.nh3_col) }, f1(r.nh3_col))));
       }
       return tr;
     });
     out.push(el("section", { class: "card" },
       el("h2", {}, "Nitrogen outlook by target"),
       el("p", { class: "sub" }, `Box means for 1 to 2 pm local time from NASA GEOS-CF${cf ? ` (${cf.run} run)` : ""}. NH3 and NOx are near the surface in ppb; NH3 col. is the tropospheric column in 10¹⁵ molecules per cm². Darker means more, which is what the flights are looking for. There are no good-day thresholds yet.`),
-      el("div", { class: "scroll" }, el("table", { class: "chem" }, el("thead", {}, h1, h2), el("tbody", {}, body))),
+      el("div", { class: "scroll" }, el("table", { class: "chem days" }, el("thead", {}, h1, h2), el("tbody", {}, body))),
       el("div", { class: "key" }, el("span", {}, "NH3, ppb:"), ...TINT.nh3.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nh3[i - 1][0]} or more` : `${TINT.nh3[i - 1][0]} to ${lim}`)),
         el("span", {}, "NOx, ppb:"), ...TINT.nox.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nox[i - 1][0]} or more` : `${TINT.nox[i - 1][0]} to ${lim}`)),
         el("span", {}, "NH3 col. uses the same greens with steps at 2, 4, 6 and 8."))));
