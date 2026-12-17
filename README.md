@@ -103,8 +103,12 @@ forecaster's to do; the air paths here stand in until then.
 ## The public site
 
 `.github/workflows/build-site.yml` builds everything on GitHub and publishes `site/` to GitHub Pages.
-It runs when started by hand (Actions tab, "Build forecast site", "Run workflow") and once when the
-repository is first made public; the daily schedule in that file is commented out. Pages must be
+It runs by itself twice a day, at 17:05 and 19:45 UTC (about noon and 2:45 pm Eastern in winter, 1 pm
+and 3:45 pm in summer), each time with that day's 12Z model runs: the first run has the 12Z HRRR, RRFS,
+REFS and GFS, the second adds the 12Z ECMWF models. It also runs when started by hand (Actions tab,
+"Build forecast site", "Run workflow") and once when the repository is first made public. GitHub
+switches a schedule off after 60 days without a commit; "Enable workflow" on the Actions tab turns it
+back on. To stop the automatic runs, comment out the `schedule:` lines in that file. Pages must be
 switched on once under Settings, Pages, Source: GitHub Actions. The page carries a `noindex` tag so search engines do not list it.
 
 ## Data credits
@@ -148,7 +152,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `deck/build_deck.js` | weather slides from `brief.json` |
 | `deck/build_chem_deck.js` | chemistry slides from `brief.json` |
 | `farmflux/site.py`, `site_src/template.html` | website from `brief.json` |
-| `.github/workflows/build-site.yml` | builds on GitHub when started by hand, and once when the repository is made public; publishes to Pages; daily schedule is switched off. It keeps what it downloaded from the CAMS store between builds (the run of the day, the fields of the satellite check, the month of the emission inventory, and the ammonia columns of the ammonia check), so a second build of a day asks the store for nothing |
+| `.github/workflows/build-site.yml` | builds on GitHub twice a day by itself (17:05 and 19:45 UTC), when started by hand, and once when the repository is made public; publishes to Pages. It keeps what it downloaded from the CAMS store between builds (the run of the day, the fields of the satellite check, the month of the emission inventory, and the ammonia columns of the ammonia check), so a second build of a day asks the store for nothing |
 | `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log; given a satellite-check day instead, it downloads only the few fields that check uses |
 | `.github/workflows/emissions-check.yml` | started by hand: lists what the CAMS emission inventories offer, downloads farm ammonia and soil NO for one month and prints the lower-48 copy to its log |
 | `.github/workflows/tropess-check.yml` | started by hand: lists the TROPESS days in the archive, downloads one day (or several, with the CAMS ammonia columns) and prints the lower-48 soundings to its log |
