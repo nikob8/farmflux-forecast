@@ -1,8 +1,9 @@
 """Soil moisture measured by SMAP (NASA): the newest retrieval at each place over the lower 48.
 
-    python -m farmflux.smap list [--days 3]      # which half orbits the archive holds (no login)
-    python -m farmflux.smap fetch [--days 3]     # needs EARTHDATA_TOKEN; downloads what is new, keeps a small copy
+    python -m farmflux.smap list [--days 4]      # which half orbits the archive holds (no login)
+    python -m farmflux.smap fetch [--days 4]     # needs EARTHDATA_TOKEN; downloads what is new, keeps a small copy
     python -m farmflux.smap describe             # print what one downloaded file holds (needs EARTHDATA_TOKEN)
+    python -m farmflux.smap build 2026121612 out/2026121612   # figure and box numbers beside the model's soil moisture
     python -m farmflux.smap pack                 # print the kept map to a log as text
     python -m farmflux.smap unpack job.log       # read it back from a saved log
 
@@ -44,7 +45,7 @@ TOKEN_HOSTS = ("urs.earthdata.nasa.gov", DATA_HOST)         # the only hosts the
 HINT = "the account may need to accept NASA's terms for NSIDC data once (sign in at urs.earthdata.nasa.gov and open a SMAP file in a browser)"
 NAME = re.compile(r"SMAP_L2_SM_P_E_(\d{5})_([AD])_(\d{8}T\d{6})_R(\d+)_(\d{3})\.h5")
 GROUP = "Soil_Moisture_Retrieval_Data"
-DAYS = 3                                         # SMAP sees every place within this many days
+DAYS = 4                                         # SMAP sees every place in 3 days, and files arrive up to a day late
 BOX = (-127.0, -65.0, 22.0, 52.0)                # west, east, south, north: the lower 48 with a margin
 DIR = fetch.DATA / "smap"
 ORBITS = DIR / "orbits"                          # one small file per half orbit: its retrievals inside BOX
@@ -203,7 +204,8 @@ def compose(names: list[str], box=BOX) -> dict | None:
             "last": np.array(max(starts)), "made": np.array(datetime.now(UTC).timestamp())}
 
 
-def save(d: dict, path: Path = COMPOSITE) -> Path:
+def save(d: dict, path: Path | None = None) -> Path:
+    path = path or COMPOSITE          # looked up when called, so a test can point COMPOSITE elsewhere
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part.npz")
     np.savez_compressed(tmp, **d)
@@ -211,8 +213,9 @@ def save(d: dict, path: Path = COMPOSITE) -> Path:
     return path
 
 
-def load(path: Path = COMPOSITE) -> dict | None:
+def load(path: Path | None = None) -> dict | None:
     """The kept map, or None. Times come back as ``datetime``."""
+    path = path or COMPOSITE
     if not path.exists():
         return None
     with np.load(path) as z:
@@ -237,7 +240,19 @@ def fetch_newest(now: datetime | None = None, days: int = DAYS) -> dict | None:
     from .tropess import LoginError
 
     now = now or datetime.now(UTC)
-    todo = granules(now, days)
+    try:
+        todo = granules(now, days)
+    except Exception as e:  # noqa: BLE001
+        kept = sorted(f.name[:-4] + ".h5" for f in ORBITS.glob("SMAP_*.npz")) if ORBITS.exists() else []
+        kept = [n for n in kept if NAME.fullmatch(n) and datetime.strptime(NAME.fullmatch(n).group(3), "%Y%m%dT%H%M%S").replace(tzinfo=UTC) >= now - timedelta(days=days)]
+        print(f"smap: NASA's catalogue could not be read ({type(e).__name__}: {e}); using the {len(kept)} half orbits kept from before")
+        d = compose(kept)
+        if d is None:
+            return None
+        save(d)
+        d = load()
+        print("smap: " + summary(d))
+        return d
     if not todo:
         print(f"smap: the archive lists no half orbits over the lower 48 for the last {days} days")
         return None
@@ -282,11 +297,202 @@ def grid(dom: Domain, d: dict):
     return Grid(f"smap{len(i)}x{len(j)}", dom, lon, lat, (j[0], j[-1] + 1, i[0], i[-1] + 1)), j, i
 
 
+def cell_of(lon, lat) -> tuple[np.ndarray, np.ndarray]:
+    """Row and column of the 9 km grid cell that holds each point."""
+    from pyproj import Transformer
+
+    x, y = Transformer.from_crs("EPSG:4326", "EPSG:6933", always_xy=True).transform(np.asarray(lon, "f8"), np.asarray(lat, "f8"))
+    return np.floor((EASE_Y0 - y) / EASE_CELL).astype("i8"), np.floor((x - EASE_X0) / EASE_CELL).astype("i8")
+
+
+def model_on_cells(lon, lat, field, win, footprint: int = 3) -> np.ndarray:
+    """A model field averaged into the 9 km cells of ``win`` (rows r0..r1, columns c0..c1 of the
+    whole grid), then averaged over ``footprint`` by ``footprint`` cells, because what SMAP reports
+    for a 9 km cell is really the mean of a patch about 30 km wide. NaN where the model has nothing."""
+    from scipy.ndimage import uniform_filter
+
+    r0, r1, c0, c1 = win
+    row, col = cell_of(lon, lat)
+    a = np.asarray(field, "f8")
+    ok = np.isfinite(a) & (row >= r0) & (row < r1) & (col >= c0) & (col < c1)
+    shape = (r1 - r0, c1 - c0)
+    k = (row[ok] - r0) * shape[1] + (col[ok] - c0)
+    tot = np.bincount(k, weights=a[ok], minlength=shape[0] * shape[1]).reshape(shape)
+    cnt = np.bincount(k, minlength=shape[0] * shape[1]).reshape(shape).astype("f8")
+    if footprint > 1:
+        tot = uniform_filter(tot, footprint, mode="constant")
+        cnt = uniform_filter(cnt, footprint, mode="constant")
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(cnt > 1e-9, tot / cnt, np.nan).astype("f4")
+
+
+def numbers(dom: Domain, d: dict, model: np.ndarray | None = None) -> dict:
+    """For every target box: the mean of SMAP's soil moisture, how much of the box has a retrieval
+    and how much of it is of recommended quality (%), when the passes were, and, when ``model`` (on
+    the cells of ``grid(dom, d)``) is given, the model's mean over the same cells."""
+    g, j, i = grid(dom, d)
+    sm, good, when = d["sm"][np.ix_(j, i)], d["good"][np.ix_(j, i)], d["time"][np.ix_(j, i)]
+    out = {}
+    for t in dom.targets:
+        w, e, s, n = t.box
+        m = (g.lon >= w) & (g.lon <= e) & (g.lat >= s) & (g.lat <= n)
+        got = m & np.isfinite(sm)
+        if not m.any():
+            continue
+        rec = {"cells": int(m.sum()), "cover": round(float(100.0 * got.sum() / m.sum()), 1),
+               "good": round(float(100.0 * (got & good).sum() / m.sum()), 1)}
+        if got.any():
+            rec.update(sm=round(float(sm[got].mean()), 3), newest=float(np.nanmax(when[got])), oldest=float(np.nanmin(when[got])))
+            if model is not None:
+                both = got & np.isfinite(model)
+                if both.any():
+                    rec.update(model=round(float(model[both].mean()), 3), diff=round(float((sm[both] - model[both]).mean()), 3))
+        out[t.key] = rec
+    return out
+
+
+# ------------------------------------------------------------------ the figure
+DIFF_LEVELS = [-0.20, -0.15, -0.10, -0.05, -0.02, 0.02, 0.05, 0.10, 0.15, 0.20]
+DIFF_COLORS = ["#5e3a0c", "#8a5a1f", "#b48545", "#d6b684", "#ecdcc0", "#eceeed", "#c5e4df", "#8ccbc2", "#4aa59c", "#197a74", "#0b4f4c"]
+NO_VALUE = "#c9ced6"
+
+
+def figure(dom: Domain, d: dict, run, when_model: datetime | None, model_cells: np.ndarray | None, out: Path):
+    """Three maps: SMAP's newest soil moisture, the model's, and SMAP minus the model."""
+    from matplotlib.colors import BoundaryNorm, ListedColormap, Normalize
+
+    from . import maps as M
+    from . import style as S
+    from .config import fmt_local
+
+    g, j, i = grid(dom, d)
+    sm, good, seen = d["sm"][np.ix_(j, i)], d["good"][np.ix_(j, i)], d["seen"][np.ix_(j, i)]
+    L = M.Layout(dom, 3, key_h=1.5, bar_y=0.95)
+
+    def water(ax):          # sea and lakes over the fills, so "no value" grey marks land only
+        for k in ("ocean", "lakes"):
+            ax.add_feature(M._features()[k], zorder=2.6)
+    span = f"{fmt_local(dom, d['first']).split(',')[0]} to {fmt_local(dom, d['last']).split(',')[0]}"
+    ax = L.axes[0]
+    M.base(ax, dom, lw=0.8)
+    M.fill(ax, g, np.where(seen & ~np.isfinite(sm), 1.0, np.nan), ListedColormap([NO_VALUE]), Normalize(0, 2), zorder=1.9)
+    M.fill(ax, g, sm, S.SOILW_CMAP, S.SOILW_NORM)
+    poor = np.isfinite(sm) & ~good
+    if poor.any():
+        M.hatch(ax, g, poor, hatch="////", sigma=1)
+    water(ax)
+    M.tag(ax, "SMAP · measured", f"newest pass at each place, {span}")
+    ax = L.axes[1]
+    M.base(ax, dom, labels=False, lw=0.8)
+    field = run.get("soilw", when_model) if run is not None and when_model is not None else None
+    if field is not None:
+        M.fill(ax, run, field, S.SOILW_CMAP, S.SOILW_NORM)
+        M.tag(ax, f"{run.label} · model", f"4 cm deep, {fmt_local(dom, when_model)}")
+    else:
+        M.tag(ax, "Model", "no model soil moisture for this build")
+    ax = L.axes[2]
+    M.base(ax, dom, labels=False, lw=0.8)
+    cmap, norm = ListedColormap(DIFF_COLORS[1:-1]), None
+    cmap.set_under(DIFF_COLORS[0])
+    cmap.set_over(DIFF_COLORS[-1])
+    norm = BoundaryNorm(DIFF_LEVELS, cmap.N)
+    if model_cells is not None:
+        M.fill(ax, g, sm - model_cells, cmap, norm)
+        water(ax)
+        M.tag(ax, "SMAP minus model", "green: the ground is wetter than the model has it")
+    else:
+        M.tag(ax, "SMAP minus model", "no model soil moisture for this build")
+    L.bar(0.012, 0.40, S.SOILW_CMAP, S.SOILW_NORM, "Volumetric soil moisture in the top 5 cm (m³/m³)", ticks=S.SOILW_LEVELS, extend="both")
+    L.bar(0.676, 0.312, cmap, norm, "SMAP minus model (m³/m³)",
+          ticks=DIFF_LEVELS, ticklabels=[f"{v:+g}".replace("-", "−") for v in DIFF_LEVELS], extend="both")
+    L.key(0.012, 0.9, [("box", NO_VALUE, "SMAP passed but has no value (frozen or snow-covered ground, dense forest)"),
+                       ("hatch", None, "value not of recommended quality (dense plants, water, towns or mountains nearby)")])
+    L.note("SMAP senses a patch about 35 km wide, so it shows a wet district, not a single field; for the third map the model is averaged "
+           "over about 30 km. Nearly frozen ground can read too dry.")
+    return M.save(L.fig, out)
+
+
+def model_start(run, cycle: datetime, hours: int = 12) -> datetime | None:
+    """The first hour of the run that has soil moisture on disk."""
+    for h in range(0, hours + 1):
+        t = cycle + timedelta(hours=h)
+        if run.has(t) and run.get("soilw", t) is not None:
+            return t
+    return None
+
+
+def build(cycle: datetime, out: Path) -> dict | None:
+    """Add the figure ``soil_smap`` to each region's "Soil" group and a ``smap`` block to brief.json.
+    Without a kept map (no token, or the download failed) the block and figures are taken out."""
+    from . import style as S
+    from .config import BRIEF_DOMAINS, TH, fmt_local
+    from .cube import Run
+
+    S.setup()
+    brief_file = out / "brief.json"
+    brief = json.loads(brief_file.read_text())
+    for dom in BRIEF_DOMAINS:
+        info = brief["domains"][dom.key]
+        info["figures"] = [f for f in info["figures"] if f["id"] != "soil_smap"]
+    brief.pop("smap", None)
+    d = load()
+    if d is None:
+        brief_file.write_text(json.dumps(brief, indent=1))
+        print("smap: no SMAP map on disk (python -m farmflux.smap fetch needs EARTHDATA_TOKEN), so the page goes without it")
+        return None
+    age_h = (datetime.now(UTC) - d["last"]).total_seconds() / 3600.0
+    block = {"product": "SMAP Enhanced L2 Radiometer Half-Orbit 9 km EASE-Grid Soil Moisture (SPL2SMP_E), NASA NSIDC DAAC",
+             "passes": len(d["files"]), "first": d["first"].strftime("%Y-%m-%dT%H:%MZ"), "last": d["last"].strftime("%Y-%m-%dT%H:%MZ"),
+             "dry": TH.s_dry, "wet": TH.s_wet, "domains": {}}
+    for dom in BRIEF_DOMAINS:
+        info = brief["domains"][dom.key]
+        g, j, i = grid(dom, d)
+        r0, _, c0, _ = window()
+        win = (r0 + int(j[0]), r0 + int(j[-1]) + 1, c0 + int(i[0]), c0 + int(i[-1]) + 1)
+        run = when = cells = None
+        try:
+            run = Run("rrfs", cycle, dom)
+            when = model_start(run, cycle)
+            if when is not None:
+                cells = model_on_cells(run.lon, run.lat, run.get("soilw", when), win)
+        except Exception as e:  # noqa: BLE001
+            print(f"smap {dom.key}: model soil moisture left out ({type(e).__name__}: {e})")
+            run = when = cells = None
+        p = figure(dom, d, run, when, cells, out / dom.key / "soil_smap.png")
+        num = numbers(dom, d, cells)
+        for rec in num.values():
+            for k in ("newest", "oldest"):
+                if k in rec:
+                    t = datetime.fromtimestamp(round(rec[k] / 3600.0) * 3600, UTC)
+                    rec[k] = fmt_local(dom, t)
+            if "sm" in rec:
+                rec["state"] = "dry" if rec["sm"] < TH.s_dry else ("wet" if rec["sm"] >= TH.s_wet else "moist")
+        span = f"{fmt_local(dom, d['first']).split(',')[0]} to {fmt_local(dom, d['last']).split(',')[0]}"
+        fig = {"id": "soil_smap", "group": "Soil", "title": f"Soil moisture measured by satellite, {span}, beside the model",
+               "source": "NASA SMAP enhanced 9 km soil moisture (SPL2SMP_E) from the NSIDC DAAC"
+                         + (f"; model: {run.init_label()}" if cells is not None else ""),
+               "note": f"First map: the newest SMAP value at each place from the last {DAYS} days. Second map: the model's soil moisture "
+                       "at the start of its run. Third map: the first minus the second. Where it is green in dry weather, the ground "
+                       "is wetter than the model has it, which points to irrigation or flooding that the model does not know about.",
+               "file": f"{dom.key}/{p.name}"}
+        k = max([n for n, f in enumerate(info["figures"]) if f.get("group") == "Soil"], default=len(info["figures"]) - 1)
+        info["figures"].insert(k + 1, fig)
+        block["domains"][dom.key] = {"span": span, "model": run.init_label() if cells is not None else None,
+                                     "model_time": fmt_local(dom, when) if cells is not None else None, "targets": num}
+        print(f"smap {dom.key}: " + ", ".join(f"{k} {v.get('sm', float('nan')):.2f} (model {v.get('model', float('nan')):.2f}, {v['cover']:.0f}% of the box)"
+                                              for k, v in num.items()), flush=True)
+    brief["smap"] = block
+    brief_file.write_text(json.dumps(brief, indent=1))
+    print(f"smap: {len(d['files'])} half orbits, newest started {age_h:.0f} h ago")
+    return block
+
+
 # ------------------------------------------------------ a copy that fits in a log
-def pack(path: Path = COMPOSITE) -> bool:
+def pack(path: Path | None = None) -> bool:
     """Print the kept map to the log as text: soil moisture to three decimals, times to the hour."""
     from .tropess import print_block
 
+    path = path or COMPOSITE
     if not path.exists():
         print("smap pack: no map on disk")
         return False
@@ -303,8 +509,10 @@ def pack(path: Path = COMPOSITE) -> bool:
     return True
 
 
-def unpack(log: Path, path: Path = COMPOSITE) -> Path | None:
+def unpack(log: Path, path: Path | None = None) -> Path | None:
     from .tropess import read_blocks
+
+    path = path or COMPOSITE
 
     blocks = read_blocks(log, PACK_MARK)
     if not blocks:
@@ -323,13 +531,15 @@ def _opt(argv: list[str], name: str) -> str | None:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("list", "fetch", "describe", "pack", "unpack"):
+    if not argv or argv[0] not in ("list", "fetch", "describe", "pack", "unpack", "build"):
         print(__doc__)
         return 2
     days = int(_opt(argv, "--days") or DAYS)
     at = _opt(argv, "--at")
     now = datetime.strptime(at, "%Y%m%d%H%M").replace(tzinfo=UTC) if at else datetime.now(UTC)
-    if argv[0] == "list":
+    if argv[0] == "build":
+        build(datetime.strptime(argv[1], "%Y%m%d%H").replace(tzinfo=UTC), Path(argv[2]))
+    elif argv[0] == "list":
         got = granules(now, days)
         for g in got:
             print(f"  {g['name']}  {'6 pm' if g['node'] == 'A' else '6 am'} pass  starts {g['start']:%a %-d %b %H:%MZ}  {g['mb']:.1f} MB")

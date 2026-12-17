@@ -29,6 +29,9 @@ OUT="out/${CYCLE}"
 # 3f. ammonia check: the newest week of TROPESS CrIS soundings in data/tropess beside GEOS-CF and CAMS. To download them first
 #     (needs EARTHDATA_TOKEN, and ADS_API_KEY for the CAMS part): python -m farmflux.nh3check fetch
 "$PY" -m farmflux.nh3check build "$OUT" || echo "ammonia check failed, continuing"
+# 3g. soil moisture measured by SMAP beside the model's. Uses the map in data/smap; to download it first
+#     (needs EARTHDATA_TOKEN): python -m farmflux.smap fetch
+"$PY" -m farmflux.smap build "$CYCLE" "$OUT" || echo "SMAP step failed, continuing"
 node deck/build_deck.js "$OUT" "${OUT}/FarmFlux_weather_briefing_${CYCLE}.pptx" || echo "weather deck failed, continuing"   # 4. slides
 node deck/build_chem_deck.js "$OUT" "${OUT}/FarmFlux_chemistry_outlook_${CYCLE}.pptx" || echo "chemistry deck failed, continuing"
 "$PY" -m farmflux.site "$OUT" site           # 5. static website in site/

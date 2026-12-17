@@ -134,7 +134,7 @@ footer p { margin: 0 0 6px; max-width: 110ch; }
 </header>
 <div class="wrap">
 <main id="main"><p class="sub">Loading forecast data.</p></main>
-<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it. TEMPO data: NASA and the Smithsonian Astrophysical Observatory, from the Atmospheric Science Data Center through NASA Earthdata GIS services. TROPOMI: contains modified Copernicus Sentinel data <span class="yr"></span>. Ammonia from CrIS: TROPESS (NASA JPL), from NASA GES DISC.</p></footer>
+<footer><p>Prototype for the FarmFlux forecasting team, built from public NOAA, NASA and ECMWF data. Not an official NASA, NOAA or ECMWF product. Every table cell is a draft for a forecaster to review.</p><p>Data credits: NOAA and the National Weather Service (models, satellite imagery, outlooks); NASA GMAO (GEOS-CF); station reports via the Iowa Environmental Mesonet. Modified from ECMWF open-data products (IFS, AIFS), © <span class="yr"></span> European Centre for Medium-Range Weather Forecasts (ECMWF), licensed CC BY 4.0. Contains modified Copernicus Atmosphere Monitoring Service information <span class="yr"></span>; neither the European Commission nor ECMWF is responsible for any use that may be made of it. TEMPO data: NASA and the Smithsonian Astrophysical Observatory, from the Atmospheric Science Data Center through NASA Earthdata GIS services. TROPOMI: contains modified Copernicus Sentinel data <span class="yr"></span>. Ammonia from CrIS: TROPESS (NASA JPL), from NASA GES DISC. Soil moisture from SMAP: NASA, from the NSIDC Distributed Active Archive Center.</p></footer>
 </div>
 <script>
 "use strict";
@@ -307,6 +307,26 @@ function soilTable(d, day) {
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body))),
     el("p", { class: "sub" }, `Box means. ${measured} "Forecast" is everything the model expects from the start of the model run to ${od.to_label || "1 pm on this day"} (${fc} hours), so it grows from Day 1 to Day 3. Amounts are rain plus the water in snow. In the draft table, frozen or thawing soil decides S first. Otherwise ${th.recent_rain_mm} mm or more in "Both together" gives "recent precip", and less than that leaves the soil moisture to decide between dry, moist and wet.`)];
 }
+// soil moisture measured by SMAP beside the model's, box by box (the same on every day)
+function smapBlock(d) {
+  const s = B.smap, r = s && s.domains && s.domains[d.key], f = fig("soil_smap");
+  if (!r || !f) return [];
+  const f2 = (x) => (x == null ? "–" : x.toFixed(2));
+  const signed = (x) => (x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(2));
+  const rows = d.targets.map((t) => [t, r.targets[t.key]]).filter(([, v]) => v);
+  const head = ["Target box", "SMAP soil moisture, m³/m³", `By the soil rule's limits (dry under ${s.dry.toFixed(2)}, wet from ${s.wet.toFixed(2)})`,
+    "Model over the same places, m³/m³", "SMAP minus model", "Share of the box with a SMAP value, %", "Share of recommended quality, %", "Newest pass"];
+  const body = rows.map(([t, v]) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
+    el("td", {}, f2(v.sm)), el("td", {}, v.state || "no value"), el("td", {}, f2(v.model)), el("td", {}, signed(v.diff)),
+    el("td", {}, r0(v.cover)), el("td", {}, r0(v.good)), el("td", {}, v.newest || "–")));
+  return [el("h3", {}, "Soil moisture measured by satellite, beside the model"),
+    figure(f),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, head.map((h) => el("th", {}, h)))), el("tbody", {}, body))),
+    el("p", { class: "sub" }, `Box means of the newest SMAP value at each place, from the passes of ${r.span}${r.model_time ? `; the model is the ${r.model} run at ${r.model_time}` : ""}. `
+      + "SMAP is a NASA satellite that senses the water in the top 5 cm of soil. It passes near 6 am and 6 pm local time and sees each place every two to three days, so this map is the same for Day 1, 2 and 3. "
+      + "It senses a patch about 35 km wide: a wet irrigated district shows, a single field does not. Where SMAP is clearly wetter than the model in dry weather, the ground is probably irrigated or flooded, which the model does not know about. "
+      + "The S column of the draft table still uses the model alone; this is a check on it. Nearly frozen ground can read too dry, and values marked as not of recommended quality (hatched on the map) are less certain.")];
+}
 function maps() {
   const d = dom();
   const p = PRODUCTS.find((x) => x.id === st.product) || PRODUCTS[0];
@@ -321,7 +341,7 @@ function maps() {
     el("div", { class: "row" }, seg(days, p.perDay ? st.day : null, (v) => { st.day = v; save(); render(); }, "Day"), el("span", { class: "sub" }, note))];
   if (!H || frames.length < 2)
     return [el("section", { class: "card" }, ...top((fig(id) || {}).title || p.name, p.perDay ? "Left and right arrow keys change the day." : p.note || ""), figure(fig(id)),
-      ...(p.id === "soil" && fig(id) ? soilTable(d, st.day) : []))];
+      ...(p.id === "soil" && fig(id) ? soilTable(d, st.day) : []), ...(p.id === "soil" ? smapBlock(d) : []))];
   const at = (h) => frames.findIndex((x) => x.h === h), mid = frames[Math.min(rec.mid || 0, frames.length - 1)].h;
   const start = Math.max(0, st.thour != null && at(st.thour) >= 0 ? at(st.thour) : at(mid));
   const subNode = el("p", { class: "sub" }, ""), bodyNode = el("tbody", {});

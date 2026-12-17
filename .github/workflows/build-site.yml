@@ -67,6 +67,17 @@ jobs:
         run: |
           timeout 180 python -m farmflux.cams queue || echo "could not read the queue, continuing"
           python -m farmflux.nh3check fetch || echo "TROPESS download failed, continuing without the ammonia check"
+      # SMAP soil moisture: the small copies of the half orbits already read are kept, so a build downloads only the new ones.
+      - uses: actions/cache@v4
+        with:
+          path: data/smap/orbits
+          key: smap-v1-${{ github.run_id }}
+          restore-keys: smap-v1-
+      # Sees the Earthdata token. Without the secret it prints a note and the measured soil moisture is left out.
+      - name: Download SMAP soil moisture
+        env:
+          EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
+        run: python -m farmflux.smap fetch || echo "SMAP download failed, continuing without the measured soil moisture"
       # The CAMS run of the cycle and the CAMS fields of the satellite check are the same for every build of a day.
       # The satellite check's day is chosen once here and used by the download and by the drawing step. Chosen
       # separately in each, the two can fall on either side of 01:30 UTC, when the newest complete day changes.

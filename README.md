@@ -39,6 +39,7 @@ Or step by step:
 | 3e | `python -m farmflux.cams build 2026121412 out/2026121412` | ammonia and NO + NO2 in GEOS-CF and CAMS side by side, one map for every hour of the flight window (CAMS has these fields every 3 hours, so the hours between are interpolated in time and labelled so); left out when no CAMS run is on disk and no key is set |
 | 3f | `python -m farmflux.satcheck build out/2026121412` | satellite check: NO2 and formaldehyde columns from TEMPO and TROPOMI beside GEOS-CF and CAMS for the newest complete satellite day (`--day YYYYMMDD` picks another) |
 | 3g | `python -m farmflux.nh3check build out/2026121412` | ammonia check: the newest week of TROPESS CrIS soundings beside GEOS-CF and CAMS read at the same place and time, drawn as smoothed fields (a Gaussian-weighted mean of the values at the soundings, 75 km wide, the same for all three) and as one dot per sounding. Download the soundings first with `python -m farmflux.nh3check fetch` (needs `EARTHDATA_TOKEN`; the CAMS part needs `ADS_API_KEY`) |
+| 3h | `python -m farmflux.smap build 2026121412 out/2026121412` | soil moisture measured by SMAP beside the model's: three maps (SMAP, RRFS, SMAP minus RRFS) and box numbers for the Soil view; uses the map kept in `data/smap` (`python -m farmflux.smap fetch` downloads it and needs `EARTHDATA_TOKEN`) |
 | 4a | `node deck/build_deck.js out/2026121412 briefing.pptx` | the weather deck |
 | 4b | `node deck/build_chem_deck.js out/2026121412 chemistry.pptx` | the chemistry deck |
 | 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
@@ -76,6 +77,7 @@ Current conditions and icing:
 | Station flight categories | METAR reports from the Iowa Environmental Mesonet archive (`mesonet.agron.iastate.edu`) | VFR, MVFR, IFR, LIFR worked out from ceiling and visibility; reports older than 80 minutes are dropped |
 | Satellite images | `noaa-goes19` (Midwest) and `noaa-goes18` (California) on AWS, product `ABI-L2-MCMIPC` | true colour by day, infrared at night; eight scans 30 minutes apart (`FRAMES`, `FRAME_STEP_MIN` in `current.py`), 25 to 60 MB each; the dashboard plays them as a loop |
 | Observed precipitation | NOAA MRMS multi-sensor analysis on AWS (`noaa-mrms-pds`, `CONUS/MultiSensor_QPE_{01,03,06,12,24,48,72}H_Pass2_00.00`, Pass1 when Pass2 is not out yet) | radar and gauge totals ending at the model run, liquid equivalent, 1 km grid averaged to 5 km (`STEP` in `mrms.py`). MRMS publishes totals of 1 to 72 hours every hour; any other length is a chain of them (41 h = 24 + 12 + 3 + 1 + 1). About eight files of 1 to 6 MB per build |
+| Measured soil moisture | NASA SMAP enhanced 9 km half-orbit soil moisture (`SPL2SMP_E`) at the NSIDC DAAC; half orbits are found through NASA's catalogue (`cmr.earthdata.nasa.gov`, public) and downloaded from `data.nsidc.earthdatacloud.nasa.gov` | the files need an Earthdata user token (`EARTHDATA_TOKEN`, the same as for the ammonia check); ready within about a day of each pass; the newest value at each place from the last 4 days is kept; about 20 files of 13 to 24 MB, read once and kept as small copies |
 | Flight-day icing | NOAA in-flight icing forecast on NOMADS (`com/dafs/prod`, `ifi.3km.conus`) | official; chance, severity and large-droplet potential every 500 ft; hourly runs to 18 h; NOAA keeps about two days |
 | Icing, Days 1 to 3 | RRFS pressure-level files on `noaa-rrfs-ops-pds` | supercooled liquid water worked out here from cloud water, rain water and temperature; **not** an official icing forecast |
 
@@ -128,6 +130,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `farmflux/cube.py` | reads the cache; derived fields (ceiling in feet, earth-relative wind, accumulations) |
 | `farmflux/stats.py` | box statistics and the rules that colour the table |
 | `farmflux/mrms.py` | observed precipitation before the model run, for the soil figure and the S column; `python -m farmflux.mrms 2026121612` prints the box means of the measured period |
+| `farmflux/smap.py` | soil moisture measured by SMAP: lists and downloads the half orbits (the token goes only to NASA's Earthdata login and the NSIDC archive host and is never printed), lays them over each other on the product's own 9 km grid so every cell holds its newest value, averages the model into the same cells, and draws the three maps and box numbers of the Soil view |
 | `farmflux/maps.py`, `style.py` | map layout, colour scales |
 | `farmflux/products.py` | every figure |
 | `farmflux/build.py` | runs it all and writes `brief.json` |
@@ -149,6 +152,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `.github/workflows/cams-check.yml` | started by hand: lists what CAMS offers and downloads a sample; given a cycle, it also prints a small packed copy of the hours the maps use to its log; given a satellite-check day instead, it downloads only the few fields that check uses |
 | `.github/workflows/emissions-check.yml` | started by hand: lists what the CAMS emission inventories offer, downloads farm ammonia and soil NO for one month and prints the lower-48 copy to its log |
 | `.github/workflows/tropess-check.yml` | started by hand: lists the TROPESS days in the archive, downloads one day (or several, with the CAMS ammonia columns) and prints the lower-48 soundings to its log |
+| `.github/workflows/smap-check.yml` | started by hand: lists the SMAP half orbits in the archive, downloads them with the Earthdata token, prints what one file holds and prints the kept map to the log as text (`python -m farmflux.smap unpack job.log` reads it back on a machine that cannot reach the archive) |
 
 ## Known limits of this first version
 
@@ -156,6 +160,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - Precipitation is the model total of rain, snow, sleet and freezing rain (liquid equivalent); the types are not separated yet.
 - T is a number with no judgement. S is favorable when the soil is thawing or moist (a first guess from the forecaster's guidance, thresholds in `farmflux/config.py`). The day's headline counts P, C and W only.
 - The precipitation in S is counted up to 1 pm local on the day (`stats.lookback`): what MRMS measured from 72 hours before 1 pm on Day 1 (`s_precip_lookback_h`) up to the model run, the same period for every day, plus everything the model forecasts from the run to 1 pm on that day. With a 12Z run that is 41 hours measured and 31 forecast for Day 1 in the Midwest, 72 hours in all; Day 2 has 55 forecast hours and Day 3 has 79, so the period grows by a day each time. On Days 4 and 5 the global models end it at 18Z. 5 mm together gives "recent precip". The 72 hours and the 5 mm are first guesses, and on the later days rain from the start of the period is several days old. The soil moisture itself is still the model's (RRFS), not a measurement. MRMS is weak where radar coverage is poor, mostly in the western mountains; points without coverage are left out of a box mean. When a link of the MRMS chain is missing the build counts the forecast only and says so on the page.
+- SMAP soil moisture is a check on the model, not part of the S rule. Its footprint is about 35 km, so it shows an irrigated district, not a field; there is no value over frozen or snow-covered ground and dense forest; nearly frozen ground can read too dry; values flagged "not of recommended quality" are kept and hatched. The comparison uses the model's first hour, while the SMAP values are up to 4 days old.
 - The 2 m/s wind minimum marks calm California valley days as unfavorable.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.
