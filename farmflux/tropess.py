@@ -86,12 +86,23 @@ def _token_goes_to(url: str, hosts=TOKEN_HOSTS) -> bool:
 
 
 GESDISC_HINT = "the account has not approved the application NASA GESDISC DATA ARCHIVE"
+# NASA's archives now and then answer 401 to a token they accepted seconds earlier (seen on 17 Dec 2026
+# on the fifth of seven files). So a refusal is asked again after these waits, in seconds, before it counts.
+REFUSED_WAITS = (30.0, 90.0)
 
 
-def download(url: str, dest: Path, token: str | None = None, session=None, hosts=TOKEN_HOSTS, hint: str = GESDISC_HINT) -> Path:
+def _pause(seconds: float) -> None:
+    import time
+
+    time.sleep(seconds)
+
+
+def download(url: str, dest: Path, token: str | None = None, session=None, hosts=TOKEN_HOSTS, hint: str = GESDISC_HINT,
+             waits=None) -> Path:
     """Download one archive file with the Earthdata token. Redirects are followed by hand so the
     token only ever goes to the NASA Earthdata hosts in ``hosts``. ``hint`` ends the message when
-    the archive refuses: what else, besides an expired token, the person may have to do."""
+    the archive refuses: what else, besides an expired token, the person may have to do.
+    A refusal (401 or 403) is asked again after each of ``waits`` seconds (``REFUSED_WAITS``)."""
     import requests
 
     token = (token if token is not None else os.environ.get("EARTHDATA_TOKEN", "")).strip()
@@ -99,16 +110,25 @@ def download(url: str, dest: Path, token: str | None = None, session=None, hosts
         raise LoginError("no Earthdata token: set EARTHDATA_TOKEN (on GitHub, the repository secret of that name)")
     s = session or requests.Session()
     s.headers["User-Agent"] = "forecast-dashboard/0.1"
-    u, r = url, None
-    for _ in range(8):
-        head = {"Authorization": f"Bearer {token}"} if _token_goes_to(u, hosts) else {}
-        r = s.get(u, headers=head, allow_redirects=False, stream=True, timeout=(fetch.CONNECT_TIMEOUT, 180))
-        if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
-            u = urljoin(u, r.headers["Location"])
+    waits = list(REFUSED_WAITS if waits is None else waits)
+    while True:
+        u, r = url, None
+        for _ in range(8):
+            head = {"Authorization": f"Bearer {token}"} if _token_goes_to(u, hosts) else {}
+            r = s.get(u, headers=head, allow_redirects=False, stream=True, timeout=(fetch.CONNECT_TIMEOUT, 180))
+            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
+                u = urljoin(u, r.headers["Location"])
+                r.close()
+                continue
+            break
+        host = urlparse(u).hostname
+        if r.status_code in (401, 403) and waits:
+            wait = waits.pop(0)
+            print(f"download: {host} refused the token (HTTP {r.status_code}); asking again in {wait:g} s", flush=True)
             r.close()
+            _pause(wait)
             continue
         break
-    host = urlparse(u).hostname
     if r.status_code in (401, 403):
         raise LoginError(f"{host} refused the token (HTTP {r.status_code}): it may have expired (they last 60 days), or {hint}")
     if r.status_code == 404:
