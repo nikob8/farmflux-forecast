@@ -7,7 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const sharp = require("sharp");
-const { makeDeck, HEX, W, MX, border, fit } = require("./common.js");
+const { makeDeck, HEX, W, MX, border, fit, GAP_W, dayBorder, gapCell } = require("./common.js");
 
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node build_deck.js <output folder> [deck.pptx]");
@@ -52,33 +52,37 @@ function stoplightSlide(sec, dom) {
   s.addText(good ? `${dom.name}: ${dayName} looks best for ${good.replace(/, ([^,]*)$/, " and $1")}` : `${dom.name}: no fully favorable target on ${dayName}`, { placeholder: "title" });
   s.addText("Draft from HRRR, RRFS, REFS and global models", { placeholder: "source" });
 
-  const colT = 2.05, colS = 0.6, colN = (W - 2 * MX - colT - 5 * colS) / 20;
+  // every day has its own frame: an empty column in front of it, and a dark line around its five columns
+  const nd = dom.days.length, colT = 2.05, colS = 0.6, colN = (W - 2 * MX - colT - nd * (colS + GAP_W)) / (4 * nd);
   const colW = [colT];
-  for (let d = 0; d < 5; d++) colW.push(colN, colN, colN, colN, colS);
+  for (let d = 0; d < nd; d++) colW.push(GAP_W, colN, colN, colN, colN, colS);
   const head = { bold: true, color: HEX.dk1, fill: { color: "FFFFFF" }, align: "center", valign: "middle" };
   const row0 = [{ text: "", options: { rowspan: 2, fill: { color: "FFFFFF" } } }];
   const row1 = [];
-  for (const d of dom.days) {
-    row0.push({ text: `Day ${d.day} · ${d.label}`, options: { ...head, colspan: 5, fontSize: 13, border: [border(0), border(0), border(1.5), border(6)] } });
-    "PCWTS".split("").forEach((k, i) => row1.push({ text: k, options: { ...head, fontSize: 12, color: HEX.accent6, border: [border(0), border(1.5), border(1.5), border(i === 0 ? 6 : 1.5)] } }));
-  }
+  dom.days.forEach((d, n) => {
+    row0.push(gapCell(n > 0), { text: `Day ${d.day} · ${d.label}`, options: { ...head, colspan: 5, fontSize: 13, border: [dayBorder(0, 1, { top: true })[0], dayBorder(0, 1)[1], border(0), dayBorder(0, 1)[3]] } });
+    row1.push(gapCell(n > 0));
+    "PCWTS".split("").forEach((k, i) => row1.push({ text: k, options: { ...head, fontSize: 12, color: HEX.accent6, border: [border(0), dayBorder(i, 5)[1], border(1.5), dayBorder(i, 5)[3]] } }));
+  });
   const rows = [row0, row1];
   const notes = [];
   for (const t of dom.targets) {
     const row = [{ text: [{ text: t.key, options: { bold: true, fontSize: 14, color: HEX.dk1 } }, { text: "  " + t.name, options: { fontSize: 10, color: HEX.accent6 } }], options: { fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.11] } }];
-    for (const d of dom.days) {
+    const lastRow = t === dom.targets[dom.targets.length - 1];
+    const edge = (i) => ({ border: dayBorder(i, 5, { bottom: lastRow }) });      // the day's frame runs along its outer cells
+    dom.days.forEach((d, n) => {
       const c = (dom.table[t.key] || {})[String(d.day)];
-      const lead = { border: [border(1.5), border(1.5), border(1.5), border(6)] };
-      if (!c) { for (let i = 0; i < 5; i++) row.push({ text: "–", options: { fill: { color: HEX.lt2 }, color: HEX.accent6, align: "center", ...(i === 0 ? lead : {}) } }); continue; }
+      row.push(gapCell(n > 0));
+      if (!c) { for (let i = 0; i < 5; i++) row.push({ text: "–", options: { fill: { color: HEX.lt2 }, color: HEX.accent6, align: "center", valign: "middle", margin: 0, ...edge(i) } }); return; }
       const soft = c.coarse;
-      row.push(statusCell(c.P.cat, r0(c.P.share), soft, c.P.split, lead));
-      if (c.C.cu) row.push({ text: "Cu", options: { fill: { color: HEX.accent5 }, color: "FFFFFF", bold: true, align: "center", valign: "middle", margin: 0 } });
-      else row.push(statusCell(c.C.cat, r0(c.C.lcc), soft, c.C.split));
-      row.push(statusCell(c.W.cat, r0(c.W.ws), soft, c.W.split));
-      row.push({ text: c.T.tmax === null ? "–" : `${Math.round(c.T.tmax)}°`, options: { fill: { color: HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", margin: 0 } });
-      row.push(statusCell(c.S.cat, S_SHORT[c.S.label] || "–", soft, false, { fontSize: 10 }));
+      row.push(statusCell(c.P.cat, r0(c.P.share), soft, c.P.split, edge(0)));
+      if (c.C.cu) row.push({ text: "Cu", options: { fill: { color: HEX.accent5 }, color: "FFFFFF", bold: true, align: "center", valign: "middle", margin: 0, ...edge(1) } });
+      else row.push(statusCell(c.C.cat, r0(c.C.lcc), soft, c.C.split, edge(1)));
+      row.push(statusCell(c.W.cat, r0(c.W.ws), soft, c.W.split, edge(2)));
+      row.push({ text: c.T.tmax === null ? "–" : `${Math.round(c.T.tmax)}°`, options: { fill: { color: HEX.lt2 }, color: HEX.dk1, align: "center", valign: "middle", margin: 0, ...edge(3) } });
+      row.push(statusCell(c.S.cat, S_SHORT[c.S.label] || "–", soft, false, { fontSize: 10, ...edge(4) }));
       notes.push(`${t.key} day ${d.day}: precipitation on ${r0(c.P.share)}% of box (${(c.P.rain_mm ?? 0).toFixed(1)} mm mean${c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : ""}${c.P.spc ? `, SPC ${c.P.spc}` : ""}); low cloud ${r0(c.C.lcc)}%${c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : ""}; wind ${c.W.ws != null ? c.W.ws.toFixed(1) : "–"} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)} deg; max temp ${c.T.tmax != null ? c.T.tmax.toFixed(1) : "–"} C; soil ${c.S.label || "–"}; models ${c.models.join(", ")}.`);
-    }
+    });
     rows.push(row);
   }
   const rowH = [0.42, 0.34].concat(dom.targets.map(() => 0.4));

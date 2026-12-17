@@ -7,7 +7,7 @@
 const fs = require("fs");
 const path = require("path");
 const sharp = require("sharp");
-const { makeDeck, HEX, W, MX, border } = require("./common.js");
+const { makeDeck, HEX, W, MX, border, GAP_W, dayBorder, gapCell } = require("./common.js");
 
 const outDir = process.argv[2];
 if (!outDir) throw new Error("usage: node build_chem_deck.js <output folder> [deck.pptx]");
@@ -58,18 +58,25 @@ function outlookSlide(sec, dom, title) {
   s.addText(title || (best ? `Ammonia outlook: highest over ${best.t.key} on Day ${best.d.day}` : "Nitrogen outlook by target"), { placeholder: "title" });
   s.addText(`NASA GEOS-CF${cf ? `, ${cf.run} run` : ""}`, { placeholder: "source" });
   const top = [{ text: "", options: { fill: { color: "FFFFFF" } } }], sub = [{ text: "", options: { fill: { color: "FFFFFF" } } }];
-  for (const d of days) {
-    top.push({ text: `Day ${d.day} · ${d.label}`, options: { colspan: 3, bold: true, fontSize: 13, color: HEX.dk1, fill: { color: "FFFFFF" }, align: "center", valign: "bottom", margin: 0 } });
-    for (const h of ["NH3", "NOx", "NH3 col."]) sub.push(headCell(h));
-  }
+  // every day has its own frame, as in the stoplight table: an empty column in front of it and a dark line around its three columns
+  const framed = (cell, b) => ({ ...cell, options: { ...cell.options, border: b } });
+  days.forEach((d, n) => {
+    top.push(gapCell(n > 0), { text: `Day ${d.day} · ${d.label}`, options: { colspan: 3, bold: true, fontSize: 13, color: HEX.dk1, fill: { color: "FFFFFF" }, align: "center", valign: "bottom", margin: 0,
+      border: [dayBorder(0, 1, { top: true })[0], dayBorder(0, 1)[1], border(0), dayBorder(0, 1)[3]] } });
+    sub.push(gapCell(n > 0));
+    ["NH3", "NOx", "NH3 col."].forEach((h, i) => sub.push(framed(headCell(h), [border(0), dayBorder(i, 3)[1], border(2), dayBorder(i, 3)[3]])));
+  });
   const body = [top, sub];
   for (const t of dom.targets) {
     const row = [{ text: [{ text: t.key, options: { bold: true, fontSize: 14 } }, { text: "  " + t.name, options: { fontSize: 11, color: HEX.accent6 } }], options: { fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.1] } }];
-    for (const d of days) { const r = nitro(dom, d.day)[t.key] || {}; row.push(tintCell("nh3", r.nh3), tintCell("nox", r.nox), tintCell("col", r.nh3_col)); }
+    const edge = (i) => dayBorder(i, 3, { bottom: t === dom.targets[dom.targets.length - 1], inner: 2 });
+    days.forEach((d, n) => { const r = nitro(dom, d.day)[t.key] || {}; row.push(gapCell(n > 0), framed(tintCell("nh3", r.nh3), edge(0)), framed(tintCell("nox", r.nox), edge(1)), framed(tintCell("col", r.nh3_col), edge(2))); });
     body.push(row);
   }
-  const nameW = 2.1, cw = (W - 2 * MX - nameW) / (days.length * 3), rh = Math.min(0.5, 3.6 / dom.targets.length);
-  s.addTable(body, { x: MX, y: 1.3, w: W - 2 * MX, colW: [nameW].concat(Array(days.length * 3).fill(cw)), rowH: [0.42, 0.3].concat(dom.targets.map(() => rh)), fontSize: 13, color: HEX.dk1, border: border(2), objectName: "Nitrogen outlook" });
+  const nameW = 2.1, cw = (W - 2 * MX - nameW - days.length * GAP_W) / (days.length * 3), rh = Math.min(0.5, 3.6 / dom.targets.length);
+  const colW = [nameW];
+  for (let n = 0; n < days.length; n++) colW.push(GAP_W, cw, cw, cw);
+  s.addTable(body, { x: MX, y: 1.3, w: W - 2 * MX, colW, rowH: [0.42, 0.3].concat(dom.targets.map(() => rh)), fontSize: 13, color: HEX.dk1, border: border(2), objectName: "Nitrogen outlook" });
   const y = 1.3 + 0.72 + dom.targets.length * rh + 0.25;
   s.addText([
     { text: "How to read it", options: { bold: true, breakLine: true } },

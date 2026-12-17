@@ -24,6 +24,17 @@ const THEME = {
 const HEX = THEME.colors;
 const W = 13.333, H = 7.5, MX = 0.5;
 const border = (pt) => ({ type: "solid", pt, color: "FFFFFF" });
+// Day frames, for tables whose columns are grouped by day: a narrow empty column in front of each
+// day, and a dark line around the day's own columns, so it is plain which cells belong to which day.
+const FRAME = { type: "solid", pt: 1.75, color: HEX.accent6 };
+const GAP_W = 0.13;                                   // width of the empty column, inches
+// Borders [top, right, bottom, left] of a cell in a day's group. i is its column in the group of n;
+// top and bottom say whether the cell lies on the frame's upper or lower edge.
+const dayBorder = (i, n, { top = false, bottom = false, inner = 1.5 } = {}) =>
+  [top ? { ...FRAME } : border(inner), i === n - 1 ? { ...FRAME } : border(inner), bottom ? { ...FRAME } : border(inner), i === 0 ? { ...FRAME } : border(inner)];
+// The empty cell in front of a day. Its sides repeat the frame lines of the days next to it, because
+// two cells share each line. afterDay: there is a day on its left as well.
+const gapCell = (afterDay) => ({ text: "", options: { fill: { color: "FFFFFF" }, margin: 0, border: [{ type: "none" }, { ...FRAME }, { type: "none" }, afterDay ? { ...FRAME } : { type: "none" }] } });
 function fit(img, box) {
   const a = img.w / img.h;
   let w = box.w, h = w / a;
@@ -136,4 +147,4 @@ function makeDeck({ outDir, title, footer }) {
   return { pres, C, image, outsideImage, newSlide, divider, sideTable, figureSlide, write };
 }
 
-module.exports = { makeDeck, THEME, HEX, W, H, MX, fit, border };
+module.exports = { makeDeck, THEME, HEX, W, H, MX, fit, border, FRAME, GAP_W, dayBorder, gapCell };
