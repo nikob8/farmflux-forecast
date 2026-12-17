@@ -284,18 +284,42 @@ def _frame(job) -> str:
     return str(rrfs_figure(_grid(DOMAINS[key]), lay[key], valid, Path(out)))
 
 
-def _flight_day_valid(dom: Domain, at: datetime) -> datetime:
-    """Middle of the next flight window the hourly forecast can reach (today's if it is at least an
-    hour away, else tomorrow's if it is within 17 hours), otherwise the next full hour."""
+def _flight_day_valids(dom: Domain, at: datetime) -> list[datetime]:
+    """Times to ask the official forecast for, best first: the middle of the next flight window the
+    hourly forecast can reach (today's if it is at least an hour away, else tomorrow's if it is within
+    17 hours), then the earlier hours of that window, then the next full hour.
+
+    The later choices are fallbacks. A window 16 to 18 hours away sits at the very end of the newest
+    run, and NOAA publishes a run 55 to 85 minutes after its time, the longest hours last. Until then
+    no run on the server reaches the middle of the window (seen in a build at 02:05 UTC for the
+    Midwest's 19 UTC: the 01 UTC run's hour 18 arrived at 02:26), but the run before reaches an
+    hour earlier."""
     nxt = (at + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
     if at.minute or at.second:
         nxt += timedelta(hours=1)
     today = at.astimezone(dom.zone).date()
+    mid_h = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
     for day in (today, today + timedelta(days=1)):
-        mid = local_to_utc(dom, day, (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2)
+        mid = local_to_utc(dom, day, mid_h)
         if nxt <= mid <= at + timedelta(hours=17):
-            return mid
-    return nxt
+            earlier = [mid - timedelta(hours=k) for k in range(1, mid_h - FLIGHT_WINDOW[0] + 1)]
+            out = [mid] + [v for v in earlier if v >= nxt]
+            return out if nxt in out else out + [nxt]
+    return [nxt]
+
+
+def _flight_day_valid(dom: Domain, at: datetime) -> datetime:
+    """The first choice of ``_flight_day_valids``."""
+    return _flight_day_valids(dom, at)[0]
+
+
+def ifi_first(at: datetime, valids: list[datetime], pick=None) -> tuple[datetime, tuple] | None:
+    """The first of ``valids`` that has an official file: (valid time, (run, hours ahead, file))."""
+    for valid in valids:
+        got = (pick or ifi_pick)(at, valid)
+        if got:
+            return valid, got
+    return None
 
 
 def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)) -> dict:
@@ -312,12 +336,14 @@ def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)
     # ---- flight day: official forecast
     ifi_cache: dict = {}
     for dom in BRIEF_DOMAINS:
-        valid = _flight_day_valid(dom, at)
-        got = ifi_pick(at, valid)
-        if not got:
-            print(f"icing {dom.key}: no official icing file for {valid:%HZ %d %b}")
+        valids = _flight_day_valids(dom, at)
+        found = ifi_first(at, valids)
+        if not found:
+            print(f"icing {dom.key}: no official icing file for " + " or ".join(f"{v:%HZ %d %b}" for v in valids))
             continue
-        c, fh, path = got
+        valid, (c, fh, path) = found
+        if valid != valids[0]:
+            print(f"icing {dom.key}: no official file yet for {valids[0]:%HZ %d %b}, so {valid:%HZ %d %b} is shown")
         if path not in ifi_cache:
             ifi_cache[path] = ifi_layers(path, grids)
         lay = ifi_cache[path][dom.key]
