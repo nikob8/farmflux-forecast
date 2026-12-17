@@ -192,10 +192,9 @@ def steady(run_for_day: dict, cycle, out: Path, days=(1, 2, 3)):
 
 # ------------------------------------------------------------------- soil
 def soil(run: Run, cycle, day: int, out: Path, obs: dict | None = None):
-    """The soil on one day and the precipitation of the look-back before that day's flight window
-    (``stats.lookback``): soil temperature and moisture at the middle panel hour, the observed
-    precipitation for the part of the look-back before the model run (``obs`` from ``mrms.total``,
-    None when that part is empty or could not be read) and the forecast precipitation for the rest."""
+    """The soil at 1 pm local on one day and the precipitation before it (``stats.lookback``): soil
+    temperature and moisture, the precipitation measured before the model run (``obs`` from
+    ``mrms.total``, None when it could not be read) and the forecast from the run to that 1 pm."""
     from . import mrms
     from .stats import lookback
 
@@ -218,7 +217,7 @@ def soil(run: Run, cycle, day: int, out: Path, obs: dict | None = None):
     ax = L.axes[2]
     M.base(ax, dom)
     if lb["obs_hours"] <= 0:
-        M.tag(ax, "Precipitation already measured", f"none yet: this day's {TH.s_precip_lookback_h} hours start after the model run")
+        M.tag(ax, "Precipitation already measured", "none: the period starts at the model run")
     elif obs is not None:
         g, mm = mrms.grid(dom, obs)
         M.fill(ax, g, mm, S.RAIN_CMAP, S.RAIN_NORM, mask_below=0.25)

@@ -1,6 +1,6 @@
 """Precipitation that already fell: NOAA's MRMS multi-sensor analysis (radar corrected with gauges).
 
-    python -m farmflux.mrms 2026121612        # the observed part of each day's look-back before that model run
+    python -m farmflux.mrms 2026121612        # the measured period of the soil rule before that model run
     python -m farmflux.mrms 2026121612 45     # only the 45 hours before that model run
 
 The forecast models only know the precipitation after their start. What fell on the soil before
@@ -171,12 +171,12 @@ def main(argv: list[str]) -> int:
 
     cycle = datetime.strptime(argv[0], "%Y%m%d%H").replace(tzinfo=UTC)
     asks = [(dom, None, int(argv[1])) for dom in BRIEF_DOMAINS] if len(argv) > 1 else \
-        [(dom, day, lookback(cycle, dom, day)["obs_hours"]) for dom in BRIEF_DOMAINS for day in (1, 2, 3)]
+        [(dom, None, lookback(cycle, dom, 1)["obs_hours"]) for dom in BRIEF_DOMAINS]   # the same period for every day
     bad = 0
     for dom, day, hours in asks:
         name = f"{dom.key}{'' if day is None else f' day {day}'}"
         if hours <= 0:
-            print(f"mrms: {name}: the look-back lies after the model run, nothing observed counts")
+            print(f"mrms: {name}: the period starts at the model run, nothing measured counts")
             continue
         d = total(cycle, hours)
         if d is None:

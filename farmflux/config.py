@@ -168,10 +168,10 @@ class Thresholds:
     # The words below are only a plain description for notes.
     t_bins: tuple = ((5.0, "cold"), (15.0, "cool"), (28.0, "warm"), (99.0, "hot"))
     # S: is the soil likely to emit more nitrogen species? A first guess to be tuned.
-    # From 0-5 cm soil temperature (deg C), volumetric moisture and the precipitation of the
-    # s_precip_lookback_h hours before the window: observed (MRMS) for the part of those hours that
-    # lies before the model run, forecast for the part after it. The look-back is the same for
-    # every forecast day, so on a later day less of it is observed and more of it is forecast.
+    # From 0-5 cm soil temperature (deg C), volumetric moisture and the precipitation before 1 pm local
+    # on the day (stats.lookback): measured (MRMS) from s_precip_lookback_h hours before 1 pm on Day 1
+    # up to the model run, the same period for every day, plus everything forecast from the model run
+    # to 1 pm on that day. Day 1 therefore covers s_precip_lookback_h hours and each later day 24 more.
     #   frozen        soil stays at or below s_thaw_c through the window            -> unfavorable
     #   thawing       soil was at or below s_frozen_c in the s_thaw_lookback_h hours
     #                 before the window and rises above s_thaw_c during it         -> favorable
@@ -183,7 +183,7 @@ class Thresholds:
     s_dry: float = 0.15
     s_wet: float = 0.30
     recent_rain_mm: float = 5.0
-    s_precip_lookback_h: int = 72  # hours before the flight window whose precipitation counts as recent
+    s_precip_lookback_h: int = 72  # the measured precipitation starts this many hours before 1 pm on Day 1
     # fair-weather cumulus flag
     cu_cover: tuple = (8.0, 55.0)        # low cloud cover range (%)
     cu_base_ratio: tuple = (0.6, 1.4)    # cloud base / PBL height

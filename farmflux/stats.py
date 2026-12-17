@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .config import N_DAYS, TH, UTC, Domain, Target, day_date, fh_of, local_to_utc, window_times
+from .config import N_DAYS, TH, UTC, Domain, Target, day_date, fh_of, local_to_utc, panel_times, window_times
 from .cube import Run, box_mask
 
 G, Y, R = 0, 1, 2
@@ -86,26 +86,35 @@ def series(run: Run, target: Target, times) -> pd.DataFrame:
 
 # -------------------------------------------------------------- day numbers
 def window_start(cycle: datetime, dom, day: int, coarse: bool = False) -> datetime:
-    """When the precipitation "before the window" ends: the start of the first hour the P column counts.
-    Fine models count hourly totals valid at 10:00 to 16:00 local, so that is 9:00 local.
-    Global models count 12Z to 00Z, so that is 12Z."""
+    """The start of the first hour the P column counts. Fine models count hourly totals valid at
+    10:00 to 16:00 local, so that is 9:00 local. Global models count 12Z to 00Z, so that is 12Z."""
     if coarse:
         d = day_date(cycle, dom, day)
         return datetime(d.year, d.month, d.day, 12, tzinfo=UTC)
     return window_times(cycle, dom, day)[0] - timedelta(hours=1)
 
 
+def soil_time(cycle: datetime, dom, day: int, coarse: bool = False) -> datetime:
+    """The time the soil rule and the soil figure look at on one day: 1 pm local, the middle panel hour.
+    Global models have a step every 6 hours only, so for them it is 18Z (noon CST, 10 am PST)."""
+    if coarse:
+        d = day_date(cycle, dom, day)
+        return datetime(d.year, d.month, d.day, 18, tzinfo=UTC)
+    return panel_times(cycle, dom, day)[1]
+
+
 def lookback(cycle: datetime, dom, day: int, coarse: bool = False) -> dict:
-    """The hours before one day's window whose precipitation the soil rule counts, split at the model run:
-    {"start", "run", "end", "obs_hours", "fcst_hours", "fcst_from"}. ``obs_hours`` lie before the run
-    (to be measured), ``fcst_hours`` after it (from ``fcst_from`` to ``end``)."""
-    end = window_start(cycle, dom, day, coarse)
-    start = end - timedelta(hours=TH.s_precip_lookback_h)
-    lead = fh_of(cycle, end)
-    obs_hours = max(0, min(TH.s_precip_lookback_h, TH.s_precip_lookback_h - lead))
-    fcst_from = max(cycle, start)
-    return {"start": start, "run": cycle, "end": end, "obs_hours": obs_hours,
-            "fcst_hours": max(0, fh_of(fcst_from, end)), "fcst_from": fcst_from}
+    """The precipitation the soil rule counts for one day, split at the model run:
+    {"start", "run", "end", "obs_hours", "fcst_hours", "fcst_from"}.
+
+    Measured: from ``start`` to the run. ``start`` is s_precip_lookback_h hours before the soil time of
+    Day 1 and is the same for every day, so every day shows the same measured precipitation.
+    Forecast: from the run (the last measured hour) to the soil time of that day, however long that is.
+    So Day 1 covers s_precip_lookback_h hours in all and each later day 24 hours more."""
+    start = min(cycle, soil_time(cycle, dom, 1) - timedelta(hours=TH.s_precip_lookback_h))
+    end = soil_time(cycle, dom, day, coarse)
+    return {"start": start, "run": cycle, "end": end, "obs_hours": max(0, fh_of(start, cycle)),
+            "fcst_hours": max(0, fh_of(cycle, end)), "fcst_from": cycle}
 
 
 def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: bool = False) -> dict | None:
@@ -156,7 +165,7 @@ def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: boo
                 before.append(float(np.nanmean(a[mask])))
         if before:
             out["tsoil_before"] = min(before)
-    # forecast precipitation before the window, no further back than the look-back of the soil rule
+    # forecast precipitation from the start of the cycle's run (the last measured hour) to the soil time of the day
     # (a run older than the cycle, such as ECMWF before its 12Z run is out, is read from the cycle time on as well)
     lb = lookback(cycle, dom, day, coarse)
     prior = run.accum(lb["fcst_from"], lb["end"]) if lb["fcst_hours"] > 0 and run.fh(lb["fcst_from"]) >= 0 else None

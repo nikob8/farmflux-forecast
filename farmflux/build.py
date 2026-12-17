@@ -150,12 +150,12 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
             "days": [], "figures": [], "table": {}}
 
     # ---- what fell before the model run (the models only know the precipitation after their start).
-    # The soil rule looks back the same number of hours before every day's window; the part of those
-    # hours that lies before the run is measured (MRMS), the rest is forecast.
+    # The soil rule adds the precipitation measured before the run (MRMS, the same period for every
+    # day) and everything forecast from the run to 1 pm on the day (stats.lookback).
     seen: dict = {}
 
     def observed(day: int, coarse: bool = False):
-        """(the analysis of the observed part of that day's look-back or None, its box numbers, its hours)"""
+        """(the analysis of the measured period or None, its box numbers, its hours)"""
         hours = stats.lookback(cycle, dom, day, coarse)["obs_hours"]
         if hours not in seen:
             try:
@@ -265,21 +265,18 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
             label = info["days"][day - 1]["label"]
             obs, _, obs_hours = observed(day)
             lb = stats.lookback(cycle, dom, day)
-            L, run_at = TH.s_precip_lookback_h, fmt_local(dom, cycle)
-            whole = (f"The soil rule looks at the {L} hours before the flight window on {label}: "
-                     f"from {fmt_local(dom, lb['start'])} to {fmt_local(dom, lb['end'])}. ")
-            split = (f"The model run started at {run_at}. Before that start the precipitation is measured (NOAA radar and gauge "
-                     f"analysis, {obs_hours} hours, third map). After it the precipitation is the forecast ({lb['fcst_hours']} hours, fourth map). "
-                     if obs is not None else
-                     f"The model run started at {run_at}. The {obs_hours} hours before that start would be measured, but the radar and gauge "
-                     f"analysis could not be read for this build, so the third map is empty. The fourth map is the forecast for the "
-                     f"{lb['fcst_hours']} hours after it. " if obs_hours > 0 else
-                     f"All of that comes after the start of the model run ({run_at}), so nothing is measured yet and the third map is "
-                     f"empty. The fourth map is the forecast for the whole period. ")
-            add(f"soil_d{day}", "Soil", f"The soil on {label} and the precipitation in the {L} hours before its flight window",
+            L, run_at, end_at = TH.s_precip_lookback_h, fmt_local(dom, cycle), fmt_local(dom, lb["end"])
+            measured = (f"Third map: the precipitation measured before the model run started, from {fmt_local(dom, lb['start'])} "
+                        f"to {run_at} ({obs_hours} hours, NOAA radar and gauge analysis). It is the same on every day and begins "
+                        f"{L} hours before 1 pm on Day 1. " if obs is not None else
+                        f"Third map: the precipitation of the {obs_hours} hours before the model run started ({run_at}) would be shown "
+                        f"here, but the radar and gauge analysis could not be read for this build. " if obs_hours > 0 else
+                        f"Third map: empty, because the period starts at the model run ({run_at}). ")
+            add(f"soil_d{day}", "Soil", f"The soil on {label} at 1 pm and the precipitation before it",
                 rrfs.init_label() + (f" · measured precipitation: NOAA MRMS ({obs['kind']})" if obs is not None else ""),
                 products.soil(rrfs, cycle, day, d_out / f"soil_d{day}.png", obs),
-                whole + split + "Amounts are rain plus the water in snow.")
+                measured + f"Fourth map: everything the model forecasts from the start of the model run to {end_at} ({lb['fcst_hours']} hours). "
+                "The soil rule adds the two. Amounts are rain plus the water in snow.")
 
     # ---- target time series
     times = [cycle + timedelta(hours=h) for h in range(1, 85)]
