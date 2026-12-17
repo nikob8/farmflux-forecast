@@ -346,7 +346,7 @@ def _cf_axis(url: str) -> tuple[datetime, int]:
     return t0, int(re.search(r'grads_size "(\d+)"', block).group(1))
 
 
-CF_WAITS = (45, 90, 150)        # seconds between tries when NASA's server does not answer
+CF_WAITS = (60, 120, 240, 300)  # seconds between tries when NASA's server does not answer (it has stayed silent for 15 minutes)
 _cf = {"failed": False, "gave_up": False}
 
 

@@ -101,8 +101,8 @@ def bilinear(lat, lon, field, plat, plon):
 
 
 _refused: set = set()         # days for which the server failed to answer, as opposed to days it does not hold
-GEOSCF_RETRIES = 2            # more tries for such days, after a pause
-GEOSCF_WAIT = 40.0            # seconds
+GEOSCF_RETRIES = 3            # more tries for such days, after a pause
+GEOSCF_WAIT = 90.0            # seconds
 
 
 def geoscf_day(day: datetime, t_lo: float, t_hi: float) -> dict | None:

@@ -53,12 +53,15 @@ jobs:
       # check, whose older days can take the store hours, runs first and never leaves more than one request waiting.
       #
       # The CAMS ammonia columns for the ammonia check, and the note of a request that is still waiting at the store.
-      # Both files hold published CAMS data and a request id only.
+      # Both files hold published CAMS data and a request id only. The GEOS-CF ammonia columns of each day are kept
+      # too: NASA's server sometimes stops answering a build machine for a quarter of an hour, and a day that an
+      # earlier build already has is then not asked for again.
       - uses: actions/cache@v4
         with:
           path: |
             data/tropess/cams_nh3.npz
             data/tropess/cams_nh3_requests.json
+            data/tropess/*/geoscf_nh3.npz
           key: nh3cams-v2-${{ github.run_id }}
           restore-keys: nh3cams-v2-
       # The only step that sees the Earthdata token. It downloads the newest week of TROPESS ammonia soundings
@@ -83,6 +86,7 @@ jobs:
           EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
         run: python -m farmflux.smap fetch || echo "SMAP download failed, continuing without the measured soil moisture"
       # The CAMS run of the cycle and the CAMS fields of the satellite check are the same for every build of a day.
+      # So are the GEOS-CF columns of the satellite check, kept here as well in case NASA's server stops answering.
       # The satellite check's day is chosen once here and used by the download and by the drawing step. Chosen
       # separately in each, the two can fall on either side of 01:30 UTC, when the newest complete day changes.
       - name: Date for the kept CAMS files, and the satellite check's day
@@ -94,6 +98,7 @@ jobs:
           path: |
             data/cams
             data/satcheck/*/cams_columns.npz
+            data/satcheck/*/geoscf_*.npz
           key: camsday-v1-${{ env.TODAY }}-${{ github.run_id }}
           restore-keys: camsday-v1-${{ env.TODAY }}-
       # Sees the ADS key. Without the secret it prints a note and CAMS is left out.
