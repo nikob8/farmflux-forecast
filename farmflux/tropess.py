@@ -79,15 +79,19 @@ class LoginError(RuntimeError):
     pass
 
 
-def _token_goes_to(url: str) -> bool:
+def _token_goes_to(url: str, hosts=TOKEN_HOSTS) -> bool:
     u = urlparse(url)
     host = (u.hostname or "").lower()
-    return u.scheme == "https" and any(host == h or (h.startswith(".") and host.endswith(h)) for h in TOKEN_HOSTS)
+    return u.scheme == "https" and any(host == h or (h.startswith(".") and host.endswith(h)) for h in hosts)
 
 
-def download(url: str, dest: Path, token: str | None = None, session=None) -> Path:
+GESDISC_HINT = "the account has not approved the application NASA GESDISC DATA ARCHIVE"
+
+
+def download(url: str, dest: Path, token: str | None = None, session=None, hosts=TOKEN_HOSTS, hint: str = GESDISC_HINT) -> Path:
     """Download one archive file with the Earthdata token. Redirects are followed by hand so the
-    token only ever goes to NASA's Earthdata hosts."""
+    token only ever goes to the NASA Earthdata hosts in ``hosts``. ``hint`` ends the message when
+    the archive refuses: what else, besides an expired token, the person may have to do."""
     import requests
 
     token = (token if token is not None else os.environ.get("EARTHDATA_TOKEN", "")).strip()
@@ -97,7 +101,7 @@ def download(url: str, dest: Path, token: str | None = None, session=None) -> Pa
     s.headers["User-Agent"] = "forecast-dashboard/0.1"
     u, r = url, None
     for _ in range(8):
-        head = {"Authorization": f"Bearer {token}"} if _token_goes_to(u) else {}
+        head = {"Authorization": f"Bearer {token}"} if _token_goes_to(u, hosts) else {}
         r = s.get(u, headers=head, allow_redirects=False, stream=True, timeout=(fetch.CONNECT_TIMEOUT, 180))
         if r.status_code in (301, 302, 303, 307, 308) and r.headers.get("Location"):
             u = urljoin(u, r.headers["Location"])
@@ -106,14 +110,12 @@ def download(url: str, dest: Path, token: str | None = None, session=None) -> Pa
         break
     host = urlparse(u).hostname
     if r.status_code in (401, 403):
-        raise LoginError(f"{host} refused the token (HTTP {r.status_code}): it may have expired (they last 60 days), or the "
-                         "account has not approved the application NASA GESDISC DATA ARCHIVE")
+        raise LoginError(f"{host} refused the token (HTTP {r.status_code}): it may have expired (they last 60 days), or {hint}")
     if r.status_code == 404:
         raise FileNotFoundError(url)
     r.raise_for_status()
     if "html" in r.headers.get("Content-Type", "").lower():
-        raise LoginError(f"{host} answered with a web page instead of the file: the token was not accepted, or the account "
-                         "has not approved the application NASA GESDISC DATA ARCHIVE")
+        raise LoginError(f"{host} answered with a web page instead of the file: the token was not accepted, or {hint}")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     with open(tmp, "wb") as f:
