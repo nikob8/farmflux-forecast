@@ -747,6 +747,22 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
 
 
 # ---------------------------------------------------------------------- main
+def prune(keep: list[datetime]) -> int:
+    """Remove the day folders older than every day in ``keep``, so that what a build keeps for the
+    next one (the day files and the GEOS-CF columns) does not grow without end. Returns how many went."""
+    import shutil
+
+    if not keep:
+        return 0
+    oldest = f"{min(keep):%Y%m%d}"
+    gone = 0
+    for p in sorted(T.DIR.glob("2???????")):
+        if p.is_dir() and p.name.isdigit() and p.name < oldest:
+            shutil.rmtree(p)
+            gone += 1
+    return gone
+
+
 def fetch_all(ndays: int, end: datetime | None, cams_wait: float = CAMS_WAIT) -> list[datetime]:
     """Download the newest ``ndays`` days of TROPESS files, then the CAMS columns for them,
     waiting at most ``cams_wait`` minutes for the CAMS store."""
@@ -758,16 +774,25 @@ def fetch_all(ndays: int, end: datetime | None, cams_wait: float = CAMS_WAIT) ->
     newest = datetime.strptime(keys[-1], "%Y%m%d").replace(tzinfo=UTC)
     want = [datetime.strptime(k, "%Y%m%d").replace(tzinfo=UTC) for k in keys]
     want = [d for d in want if d >= newest - timedelta(days=SPAN)][-ndays:]
-    got = []
+    got, refused = [], False
     for day in want:
         try:
-            if T.fetch_day(day):
+            # A day kept from an earlier build is not asked for again. Once the archive has refused the
+            # token through all the waits, each later day still gets one try, without waits: NASA's
+            # archive refuses single files now and then, and a token that has really expired then
+            # costs seconds, not minutes.
+            if T.fetch_day(day, days=listed, waits=() if refused else None):
                 got.append(day)
         except T.LoginError as e:
-            print(f"nh3check: {e}")
-            break
+            print(f"nh3check: {e}", flush=True)
+            refused = True
         except Exception as e:  # noqa: BLE001
-            print(f"nh3check: TROPESS {day:%-d %b} failed ({type(e).__name__}: {e})")
+            print(f"nh3check: TROPESS {day:%-d %b} failed ({type(e).__name__}: {e})", flush=True)
+    gone = prune(want)
+    if gone:
+        print(f"nh3check: removed {gone} day folder(s) older than the {len(want)} days in use")
+    if len(got) < len(want):
+        print(f"nh3check: {len(got)} of {len(want)} days are on disk; the missing ones are asked for again by the next build")
     if got:
         try:
             from . import cams as C

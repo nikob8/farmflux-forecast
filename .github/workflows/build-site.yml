@@ -64,6 +64,15 @@ jobs:
             data/tropess/*/geoscf_nh3.npz
           key: nh3cams-v2-${{ github.run_id }}
           restore-keys: nh3cams-v2-
+      # The TROPESS day files themselves. A day does not change once NASA has published it, so a build asks
+      # only for the days it does not have yet. NASA's archive refuses single downloads now and then (three
+      # times in a row for one file on 17 Dec 2026), and without this the check lost every day after that file.
+      # Days that have left the week in use are removed by the download step, so this does not grow.
+      - uses: actions/cache@v4
+        with:
+          path: data/tropess/*/TROPESS_*.nc
+          key: tropess-v1-${{ github.run_id }}
+          restore-keys: tropess-v1-
       # The only step that sees the Earthdata token. It downloads the newest week of TROPESS ammonia soundings
       # and brings the kept CAMS ammonia columns up to date. Without the secrets it prints a note and the check is left out.
       # When the store has not delivered after 8 minutes, the request stays in its queue and the next build collects it.

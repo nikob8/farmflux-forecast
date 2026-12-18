@@ -155,9 +155,12 @@ def day_file(day: datetime) -> Path | None:
     return got[-1] if got else None
 
 
-def fetch_day(day: datetime | None = None, now: datetime | None = None) -> tuple[datetime, Path] | None:
-    """Download the file of ``day``, or of the newest day in the archive. Returns (day, path)."""
-    days = list_days(now)
+def fetch_day(day: datetime | None = None, now: datetime | None = None, days: dict[str, str] | None = None,
+              waits=None) -> tuple[datetime, Path] | None:
+    """Download the file of ``day``, or of the newest day in the archive. Returns (day, path).
+    A file that is already on disk is not asked for again. ``days`` is the archive's listing when the
+    caller has it already, and ``waits`` goes to ``download``."""
+    days = list_days(now) if days is None else days
     if not days:
         print("tropess: the archive lists no files")
         return None
@@ -167,9 +170,13 @@ def fetch_day(day: datetime | None = None, now: datetime | None = None) -> tuple
         return None
     day = datetime.strptime(key, "%Y%m%d").replace(tzinfo=UTC)
     dest = DIR / key / days[key]
-    if not dest.exists():
-        download(f"{ARCHIVE}{key[:4]}/{days[key]}", dest)
-    print(f"tropess: {days[key]} ({dest.stat().st_size / 1e6:.1f} MB)")
+    kept = dest.exists()
+    if not kept:
+        download(f"{ARCHIVE}{key[:4]}/{days[key]}", dest, waits=waits)
+        for old in dest.parent.glob("TROPESS_*.nc"):        # an earlier processing version of the same day
+            if old.name != dest.name:
+                old.unlink()
+    print(f"tropess: {days[key]} ({dest.stat().st_size / 1e6:.1f} MB)" + (", kept from an earlier build" if kept else ""), flush=True)
     return day, dest
 
 
