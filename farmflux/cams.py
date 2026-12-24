@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+import time
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -139,10 +140,43 @@ def check() -> int:
     return 0
 
 
-def _client():
+# The client library keeps asking a store that is down or broken: 500 tries, two minutes apart, by its own
+# defaults. On 23 Dec 2026 that held a build for 85 minutes, until GitHub stopped it, and the page was not
+# updated. A build now gives the store a few minutes and then goes on without CAMS.
+RETRY_TRIES = 5                       # tries of one call to the store before the client gives up
+RETRY_WAIT = 60                       # seconds between those tries, and the longest pause between two looks at a waiting request
+
+
+class StoreDown(RuntimeError):
+    """The store does not answer at all, so nothing is asked of it."""
+
+
+def store_answers(tries: int = 3, wait: float = 20.0, timeout: float = 20.0, get=None, pause=time.sleep) -> bool:
+    """True when the store's address answers. Any reply below HTTP 500 counts: this only tells a store that is
+    down from one that is up, it tests neither the key nor a dataset. No key is sent."""
+    import requests
+
+    get = get or requests.get
+    for n in range(tries):
+        try:
+            r = get(f"{URL}/catalogue/v1/messages", timeout=timeout)
+            if r.status_code < 500:
+                return True
+            why = f"HTTP {r.status_code}"
+        except requests.RequestException as e:
+            why = type(e).__name__
+        print(f"The Copernicus store did not answer ({why}), try {n + 1} of {tries}", flush=True)
+        if n + 1 < tries:
+            pause(wait)
+    return False
+
+
+def _client(progress: bool = True):
     import cdsapi
 
-    return cdsapi.Client(url=URL, key=key())
+    if not store_answers():
+        raise StoreDown("The Copernicus store is not answering, so nothing is asked of it now.")
+    return cdsapi.Client(url=URL, key=key(), progress=progress, retry_max=RETRY_TRIES, sleep_max=RETRY_WAIT)
 
 
 def api():
@@ -202,6 +236,11 @@ def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
     if not key():
         print("No ADS_API_KEY in the environment, so CAMS is left out.")
         return []
+    try:
+        client = _client()
+    except StoreDown as e:
+        print(f"{e} CAMS is left out.")
+        return []
     out = Path(out) / f"{day}{hour}"
     out.mkdir(parents=True, exist_ok=True)
     date = f"{day[:4]}-{day[4:6]}-{day[6:8]}"
@@ -210,7 +249,6 @@ def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
     jobs = [("single", {**base, "variable": _known(SINGLE_LEVEL)}),
             ("level", {**base, "variable": _known(MODEL_LEVEL), "model_level": [SURFACE_MODEL_LEVEL]})]
     written: list[Path] = []
-    client = _client()
     for tag, request in jobs:
         if not request["variable"]:
             continue

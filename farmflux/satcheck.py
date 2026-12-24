@@ -536,6 +536,11 @@ def fetch_cams(day: datetime) -> Path | None:
     if not C.key():
         print("No ADS_API_KEY in the environment, so the satellite check goes without CAMS.")
         return None
+    try:
+        client = C._client()
+    except C.StoreDown as e:
+        print(f"{e} The satellite check goes without CAMS.")
+        return None
     folder = SAT_DIR / f"{day:%Y%m%d}"
     folder.mkdir(parents=True, exist_ok=True)
     date = f"{day:%Y-%m-%d}"
@@ -553,7 +558,6 @@ def fetch_cams(day: datetime) -> Path | None:
     jobs = [("single", {**base, "variable": single}),
             ("plev", {**base, "variable": ["nitrogen_dioxide"], "pressure_level": levels}),
             ("mlev", {**base, "variable": ["nitrogen_dioxide"], "model_level": [C.SURFACE_MODEL_LEVEL]})]
-    client = C._client()
     for tag, request in jobs:
         if not request["variable"]:
             continue

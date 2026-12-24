@@ -237,14 +237,13 @@ def fetch(year: int, month: int, root: Path | None = None, keep_raw: bool = Fals
     if not cams.key():
         print("No ADS_API_KEY in the environment, so the CAMS emission inventory is left out.")
         return None
+    try:
+        client = cams._client(progress=False)  # no progress bar: it floods a build log
+    except cams.StoreDown as e:
+        print(f"{e} The CAMS emission inventory is left out.")
+        return None
     out = month_file(year, month, root)
     out.parent.mkdir(parents=True, exist_ok=True)
-    import cdsapi
-
-    try:
-        client = cdsapi.Client(url=cams.URL, key=cams.key(), progress=False)  # no progress bar: it floods a build log
-    except TypeError:
-        client = cams._client()
     save, meta = {}, {"year": year, "month": month, "fields": {}}
     for tag in WANT:
         try:
