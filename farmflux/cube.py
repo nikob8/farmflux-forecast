@@ -132,6 +132,6 @@ class Run:
         return tot
 
 
-def box_mask(run: Run, box) -> np.ndarray:
-    w, e, s, n = box
-    return (run.lon >= w) & (run.lon <= e) & (run.lat >= s) & (run.lat <= n)
+def area_mask(grid, area) -> np.ndarray:
+    """The grid cells of a run (or any object with ``lon`` and ``lat``) that lie inside one flight area."""
+    return area.contains(grid.lon, grid.lat)

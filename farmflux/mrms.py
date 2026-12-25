@@ -144,14 +144,14 @@ def grid(dom: Domain, d: dict) -> tuple[Grid, np.ndarray]:
 
 
 def numbers(dom: Domain, d: dict | None) -> dict:
-    """For every target box: mean and highest observed precipitation (mm), the share of the box that got at
+    """For every flight area: mean and highest observed precipitation (mm), the share of the box that got at
     least the "recent precipitation" amount of the soil rule (%), and how much of the box MRMS covers (%).
     The share says how widespread it was; the highest value alone can be one odd gauge."""
     if d is None:
         return {}
     g, mm = grid(dom, d)
     out = {}
-    for t in dom.targets:
+    for t in dom.areas:
         m = _box(g, t)
         v = mm[m]
         seen = np.isfinite(v)

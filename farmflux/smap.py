@@ -327,13 +327,13 @@ def model_on_cells(lon, lat, field, win, footprint: int = 3) -> np.ndarray:
 
 
 def numbers(dom: Domain, d: dict, model: np.ndarray | None = None) -> dict:
-    """For every target box: the mean of SMAP's soil moisture, how much of the box has a retrieval
+    """For every flight area: the mean of SMAP's soil moisture, how much of the box has a retrieval
     and how much of it is of recommended quality (%), when the passes were, and, when ``model`` (on
     the cells of ``grid(dom, d)``) is given, the model's mean over the same cells."""
     g, j, i = grid(dom, d)
     sm, good, when = d["sm"][np.ix_(j, i)], d["good"][np.ix_(j, i)], d["time"][np.ix_(j, i)]
     out = {}
-    for t in dom.targets:
+    for t in dom.areas:
         w, e, s, n = t.box
         m = (g.lon >= w) & (g.lon <= e) & (g.lat >= s) & (g.lat <= n)
         got = m & np.isfinite(sm)
@@ -425,13 +425,13 @@ def build(cycle: datetime, out: Path) -> dict | None:
     """Add the figure ``soil_smap`` to each region's "Soil" group and a ``smap`` block to brief.json.
     Without a kept map (no token, or the download failed) the block and figures are taken out."""
     from . import style as S
-    from .config import BRIEF_DOMAINS, TH, fmt_local
+    from .config import CHEM_DOMAINS, TH, fmt_local
     from .cube import Run
 
     S.setup()
     brief_file = out / "brief.json"
     brief = json.loads(brief_file.read_text())
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if f["id"] != "soil_smap"]
     brief.pop("smap", None)
@@ -444,7 +444,7 @@ def build(cycle: datetime, out: Path) -> dict | None:
     block = {"product": "SMAP Enhanced L2 Radiometer Half-Orbit 9 km EASE-Grid Soil Moisture (SPL2SMP_E), NASA NSIDC DAAC",
              "passes": len(d["files"]), "first": d["first"].strftime("%Y-%m-%dT%H:%MZ"), "last": d["last"].strftime("%Y-%m-%dT%H:%MZ"),
              "dry": TH.s_dry, "wet": TH.s_wet, "domains": {}}
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         g, j, i = grid(dom, d)
         r0, _, c0, _ = window()
@@ -478,7 +478,7 @@ def build(cycle: datetime, out: Path) -> dict | None:
         k = max([n for n, f in enumerate(info["figures"]) if f.get("group") == "Soil"], default=len(info["figures"]) - 1)
         info["figures"].insert(k + 1, fig)
         block["domains"][dom.key] = {"span": span, "model": run.init_label() if cells is not None else None,
-                                     "model_time": fmt_local(dom, when) if cells is not None else None, "targets": num}
+                                     "model_time": fmt_local(dom, when) if cells is not None else None, "areas": num}
         print(f"smap {dom.key}: " + ", ".join(f"{k} {v.get('sm', float('nan')):.2f} (model {v.get('model', float('nan')):.2f}, {v['cover']:.0f}% of the box)"
                                               for k, v in num.items()), flush=True)
     brief["smap"] = block

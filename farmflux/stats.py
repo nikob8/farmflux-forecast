@@ -1,4 +1,4 @@
-"""Numbers behind the briefing: hourly statistics for each target box and the
+"""Numbers behind the briefing: hourly statistics for each flight area and the
 draft stoplight table built from them."""
 from __future__ import annotations
 
@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .config import N_DAYS, TH, UTC, Domain, Target, day_date, fh_of, local_to_utc, panel_times, window_times
-from .cube import Run, box_mask
+from .config import N_DAYS, TH, UTC, Area, Domain, WindRule, day_date, fh_of, local_to_utc, panel_times, window_times
+from .cube import Run, area_mask
 
 G, Y, R = 0, 1, 2
 NAMES = {G: "green", Y: "yellow", R: "red"}
@@ -78,8 +78,8 @@ def hourly(run: Run, mask: np.ndarray, t: datetime) -> dict | None:
     return out
 
 
-def series(run: Run, target: Target, times) -> pd.DataFrame:
-    mask = box_mask(run, target.box)
+def series(run: Run, area: Area, times) -> pd.DataFrame:
+    mask = area_mask(run, area)
     rows = [h for h in (hourly(run, mask, t) for t in times) if h]
     return pd.DataFrame(rows).set_index("time") if rows else pd.DataFrame()
 
@@ -117,9 +117,10 @@ def lookback(cycle: datetime, dom, day: int, coarse: bool = False) -> dict:
             "fcst_hours": max(0, fh_of(cycle, end)), "fcst_from": cycle}
 
 
-def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: bool = False) -> dict | None:
+def day_numbers(run: Run, area: Area, cycle: datetime, day: int, coarse: bool = False,
+                rule: WindRule | None = None) -> dict | None:
     dom = run.dom
-    mask = box_mask(run, target.box)
+    mask = area_mask(run, area)
     t0 = window_start(cycle, dom, day, coarse)
     if coarse:   # global models: 18Z and 00Z snapshots, precipitation from 12Z to 00Z
         times = [t0 + timedelta(hours=6), t0 + timedelta(hours=12)]
@@ -151,6 +152,8 @@ def day_numbers(run: Run, target: Target, cycle: datetime, day: int, coarse: boo
                          -np.sum(np.cos(np.deg2rad(df["wd"])) * df["wvec"]))
         out["turn"] = turning(df["wd"][df["wvec"] >= 1.0].tolist())
         out["wlevel"] = df["wlevel"].iloc[0]
+        if rule is not None:         # how far the wind is from the best direction, hour by hour, then the mean
+            out["off"] = float(np.mean([rule.off(x) for x in df["wd"]]))
     if "gust" in df:
         out["gust"] = float(df["gust"].max())
     if "t2m" in df:
@@ -192,15 +195,18 @@ def cat_c(n: dict, coarse: bool) -> int | None:
     return Y
 
 
-def cat_w(n: dict) -> int | None:
+def cat_w(n: dict, rule: WindRule | None) -> int | None:
+    """Wind direction against the flux lines of the area (``WindRule``). Speed carries no judgement unless a
+    safety limit is set in config.py. None (no color) for an area without a direction."""
     if "ws" not in n:
         return None
-    ws, turn, gust = n["ws"], n.get("turn", 0.0), n.get("gust", 0.0)
-    if ws < TH.w_min_yellow or turn > TH.turn_yellow or gust >= TH.gust_red or ws > TH.w_max_yellow:
+    if (TH.w_speed_limit is not None and n.get("ws_max", n["ws"]) > TH.w_speed_limit) \
+            or (TH.w_gust_limit is not None and n.get("gust", 0.0) > TH.w_gust_limit):
         return R
-    if TH.w_min_green <= ws <= TH.w_max_green and turn <= TH.turn_green:
-        return G
-    return Y
+    if rule is None or "off" not in n:
+        return None
+    cat = G if n["off"] <= rule.good_within else (R if n["off"] > rule.poor_beyond else Y)
+    return max(cat, Y) if n["ws"] < TH.w_light else cat      # hardly any wind: its direction means little
 
 
 def t_label(tmax: float) -> str:
@@ -257,13 +263,13 @@ def _vote(cats):
     return final, split
 
 
-def spc_category(spc: dict | None, target: Target, day: int) -> str | None:
-    """Highest SPC convective outlook category touching the target box."""
+def spc_category(spc: dict | None, area: Area, day: int) -> str | None:
+    """Highest SPC convective outlook category touching the flight area."""
     if not spc or day not in spc:
         return None
     from shapely.geometry import box as sbox, shape
 
-    w, e, s, n = target.box
+    w, e, s, n = area.box
     b = sbox(w, s, e, n)
     best, order = None, ["TSTM", "MRGL", "SLGT", "ENH", "MDT", "HIGH"]
     for feat in spc[day].get("features", []):
@@ -278,7 +284,8 @@ def spc_category(spc: dict | None, target: Target, day: int) -> str | None:
     return best
 
 
-def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | None, obs: dict | None = None) -> dict:
+def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | None, obs: dict | None = None,
+               rule: WindRule | None = None) -> dict:
     """Combine one or more models into one table cell per column. ``obs`` is the observed
     precipitation over the box before the model run (``mrms.numbers``), when there is one."""
     cell = {"models": [m["model"] for m in models], "coarse": coarse, "numbers": models}
@@ -303,10 +310,10 @@ def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | N
                  "ceil3": _mean(models, "ceil3"), "ceil5": _mean(models, "ceil5"),
                  "cbase": _mean(models, "cbase"), "refs": (refs or {}).get("p_ceil3k")}
     # W
-    w_cats = [cat_w(m) for m in models]
+    w_cats = [cat_w(m, rule) for m in models]
     w, w_split = _vote(w_cats)
     cell["W"] = {"cat": w, "split": w_split, "ws": _mean(models, "ws"), "turn": _mean(models, "turn"),
-                 "gust": _mean(models, "gust"),
+                 "gust": _mean(models, "gust"), "off": _mean(models, "off"),
                  "wd": next((m["wd"] for m in models if "wd" in m), None),
                  "level": next((m.get("wlevel") for m in models if m.get("wlevel")), None)}
     # T is neutral: a number, no status colour.
@@ -329,11 +336,11 @@ def build_cell(models: list[dict], coarse: bool, refs: dict | None, spc: str | N
     return cell
 
 
-def refs_numbers(prob: Run | None, eas: Run | None, target: Target, cycle, day) -> dict | None:
+def refs_numbers(prob: Run | None, eas: Run | None, area: Area, cycle, day) -> dict | None:
     if prob is None:
         return None
     times = window_times(cycle, prob.dom, day)
-    mask = box_mask(prob, target.box)
+    mask = area_mask(prob, area)
     pc, pr = [], []
     for t in times:
         a = prob.raw("p_ceil3k", t)
@@ -349,7 +356,7 @@ def refs_numbers(prob: Run | None, eas: Run | None, target: Target, cycle, day) 
 
 def headline(dom: Domain, cells: dict, day: int) -> str:
     good, watch, poor = [], [], []
-    for t in dom.targets:
+    for t in dom.areas:
         c = cells.get((t.key, day))
         if not c:
             continue

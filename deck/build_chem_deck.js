@@ -54,8 +54,8 @@ function outlookSlide(sec, dom, title) {
   const days = dom.days.filter((d) => chemDay(dom, d.day).nitrogen);
   const s = newSlide("CONTENT", sec);
   let best = null;
-  for (const d of days) for (const t of dom.targets) { const v = (nitro(dom, d.day)[t.key] || {}).nh3; if (v != null && (!best || v > best.v)) best = { v, t, d }; }
-  s.addText(title || (best ? `Ammonia outlook: highest over ${best.t.key} on Day ${best.d.day}` : "Nitrogen outlook by target"), { placeholder: "title" });
+  for (const d of days) for (const t of dom.areas) { const v = (nitro(dom, d.day)[t.key] || {}).nh3; if (v != null && (!best || v > best.v)) best = { v, t, d }; }
+  s.addText(title || (best ? `Ammonia outlook: highest over ${best.t.key} on Day ${best.d.day}` : "Nitrogen outlook by flight area"), { placeholder: "title" });
   s.addText(`NASA GEOS-CF${cf ? `, ${cf.run} run` : ""}`, { placeholder: "source" });
   const top = [{ text: "", options: { fill: { color: "FFFFFF" } } }], sub = [{ text: "", options: { fill: { color: "FFFFFF" } } }];
   // every day has its own frame, as in the stoplight table: an empty column in front of it and a dark line around its three columns
@@ -67,17 +67,17 @@ function outlookSlide(sec, dom, title) {
     ["NH3", "NOx", "NH3 col."].forEach((h, i) => sub.push(framed(headCell(h), [border(0), dayBorder(i, 3)[1], border(2), dayBorder(i, 3)[3]])));
   });
   const body = [top, sub];
-  for (const t of dom.targets) {
+  for (const t of dom.areas) {
     const row = [{ text: [{ text: t.key, options: { bold: true, fontSize: 14 } }, { text: "  " + t.name, options: { fontSize: 11, color: HEX.accent6 } }], options: { fill: { color: HEX.lt2 }, align: "left", valign: "middle", margin: [0, 0, 0, 0.1] } }];
-    const edge = (i) => dayBorder(i, 3, { bottom: t === dom.targets[dom.targets.length - 1], inner: 2 });
+    const edge = (i) => dayBorder(i, 3, { bottom: t === dom.areas[dom.areas.length - 1], inner: 2 });
     days.forEach((d, n) => { const r = nitro(dom, d.day)[t.key] || {}; row.push(gapCell(n > 0), framed(tintCell("nh3", r.nh3), edge(0)), framed(tintCell("nox", r.nox), edge(1)), framed(tintCell("col", r.nh3_col), edge(2))); });
     body.push(row);
   }
-  const nameW = 2.1, cw = (W - 2 * MX - nameW - days.length * GAP_W) / (days.length * 3), rh = Math.min(0.5, 3.6 / dom.targets.length);
+  const nameW = 2.1, cw = (W - 2 * MX - nameW - days.length * GAP_W) / (days.length * 3), rh = Math.min(0.5, 3.6 / dom.areas.length);
   const colW = [nameW];
   for (let n = 0; n < days.length; n++) colW.push(GAP_W, cw, cw, cw);
-  s.addTable(body, { x: MX, y: 1.3, w: W - 2 * MX, colW, rowH: [0.42, 0.3].concat(dom.targets.map(() => rh)), fontSize: 13, color: HEX.dk1, border: border(2), objectName: "Nitrogen outlook" });
-  const y = 1.3 + 0.72 + dom.targets.length * rh + 0.25;
+  s.addTable(body, { x: MX, y: 1.3, w: W - 2 * MX, colW, rowH: [0.42, 0.3].concat(dom.areas.map(() => rh)), fontSize: 13, color: HEX.dk1, border: border(2), objectName: "Nitrogen outlook" });
+  const y = 1.3 + 0.72 + dom.areas.length * rh + 0.25;
   s.addText([
     { text: "How to read it", options: { bold: true, breakLine: true } },
     { text: "Box means for 1 to 2 pm local time. NH3 and NOx (NO + NO2) are near the surface, in ppb. NH3 col. is the tropospheric column in 10¹⁵ molecules per cm².", options: { breakLine: true } },
@@ -91,14 +91,14 @@ function outlookSlide(sec, dom, title) {
 const sides = {
   nitrogen: (dom, day) => (s) => {
     const n = nitro(dom, day);
-    let y = sideTable(s, 1.25, "NH3, ppb", dom.targets.map((t) => ({ key: t.key, cell: tintCell("nh3", (n[t.key] || {}).nh3) })));
-    y = sideTable(s, y, "NO + NO2, ppb", dom.targets.map((t) => ({ key: t.key, cell: tintCell("nox", (n[t.key] || {}).nox) })));
+    let y = sideTable(s, 1.25, "NH3, ppb", dom.areas.map((t) => ({ key: t.key, cell: tintCell("nh3", (n[t.key] || {}).nh3) })));
+    y = sideTable(s, y, "NO + NO2, ppb", dom.areas.map((t) => ({ key: t.key, cell: tintCell("nox", (n[t.key] || {}).nox) })));
     if (y + 0.7 <= 6.9) s.addText("Box mean near the surface, 1 to 2 pm.", { x: 11.2, y, w: W - MX - 11.2, h: 0.7, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Nitrogen key" });
   },
   particles: (dom, day) => (s) => {
     const a = chemDay(dom, day).aerosol || {}, n = nitro(dom, day);
-    let y = sideTable(s, 1.25, "Smoke, µg/m³", dom.targets.map((t) => ({ key: t.key, cell: tintCell("smoke", (a[t.key] || {}).smoke_max) })));
-    y = sideTable(s, y, "PM2.5, µg/m³", dom.targets.map((t) => ({ key: t.key, cell: tintCell("pm", (n[t.key] || {}).pm25) })));
+    let y = sideTable(s, 1.25, "Smoke, µg/m³", dom.areas.map((t) => ({ key: t.key, cell: tintCell("smoke", (a[t.key] || {}).smoke_max) })));
+    y = sideTable(s, y, "PM2.5, µg/m³", dom.areas.map((t) => ({ key: t.key, cell: tintCell("pm", (n[t.key] || {}).pm25) })));
     if (y + 0.9 <= 6.9) s.addText("Smoke is the highest value in the box (RRFS). PM2.5 is the box mean (GEOS-CF).", { x: 11.2, y, w: W - MX - 11.2, h: 0.9, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Particle key" });
   },
   // emissions in the two models: one small table per species, in the space to the right of the four maps
@@ -109,9 +109,9 @@ const sides = {
     let y = 1.25;
     for (const [kind, name, head, fmt] of [["enh3", "e_nh3", "Farm NH3", r0], ["eno", "e_no", "Soil NO", f1]]) {
       const body = [[small(head, "left"), small("GEOS-CF"), small("CAMS")]];
-      for (const t of dom.targets) { const r = e[t.key] || {}; body.push([keyCell(t), tintCell(kind, r[name + "_day"], r[name + "_day"] == null ? "–" : fmt(r[name + "_day"])), tintCell(kind, r[name + "_cams"], r[name + "_cams"] == null ? "–" : fmt(r[name + "_cams"]))]); }
-      s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.targets.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Emissions in two models: ${head}` });
-      y += 0.42 + dom.targets.length * 0.3 + 0.16;
+      for (const t of dom.areas) { const r = e[t.key] || {}; body.push([keyCell(t), tintCell(kind, r[name + "_day"], r[name + "_day"] == null ? "–" : fmt(r[name + "_day"])), tintCell(kind, r[name + "_cams"], r[name + "_cams"] == null ? "–" : fmt(r[name + "_cams"]))]); }
+      s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.areas.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Emissions in two models: ${head}` });
+      y += 0.42 + dom.areas.length * 0.3 + 0.16;
     }
     if (y + 0.75 <= 6.9) s.addText("Box means, ng per m² per s. GEOS-CF: mean of the day. CAMS: published inventory, mean of the month. Not measurements.",
       { x, y, w, h: 0.75, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Emission key" });
@@ -125,9 +125,9 @@ const sides = {
     let y = 1.25;
     for (const [kind, name, head] of [["nh3", "nh3", "NH3, ppb"], ["nox", "nox", "NOx, ppb"]]) {
       const body = [[small(head, "left"), small("GEOS-CF"), small("CAMS")]];
-      for (const t of dom.targets) body.push([keyCell(t), tintCell(kind, ((rec.geoscf || {})[t.key] || {})[name]), tintCell(kind, (rec.cams[t.key] || {})[name])]);
-      s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.targets.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Two models: ${head}` });
-      y += 0.42 + dom.targets.length * 0.3 + 0.16;
+      for (const t of dom.areas) body.push([keyCell(t), tintCell(kind, ((rec.geoscf || {})[t.key] || {})[name]), tintCell(kind, (rec.cams[t.key] || {})[name])]);
+      s.addTable(body, { x, y, w, colW: [0.62, cw, cw], rowH: [0.42].concat(dom.areas.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Two models: ${head}` });
+      y += 0.42 + dom.areas.length * 0.3 + 0.16;
     }
     if (y + 0.75 <= 6.9) s.addText(`Box means near the surface for ${rec.time.replace(/^\w+ \d+ \w+, /, "")}. Where the models differ, treat the amount as uncertain.`,
       { x, y, w, h: 0.75, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Two-model key" });
@@ -144,7 +144,7 @@ const sides = {
       return `${back ? "from" : "toward"} ${b.sectors[0][0]}${mixed ? ` and ${b.sectors[1][0]}` : ""}, ${b.km_med} km`;
     };
     const body = [[headCell("Box", "left"), headCell(`Arrives, ${brief.traj.back_hours} h back`), headCell(`Leaves, ${brief.traj.fwd_hours} h on`)]];
-    for (const t of dom.targets) { const r = g.targets[t.key] || {}; body.push([keyCell(t), plainCell(txt(r.back, true)), plainCell(txt(r.fwd, false))]); }
+    for (const t of dom.areas) { const r = g.areas[t.key] || {}; body.push([keyCell(t), plainCell(txt(r.back, true)), plainCell(txt(r.fwd, false))]); }
     s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Air paths across each box" });
     s.addText(`Paths start from a grid of points across each whole box and follow the ${g.series.label}. The table gives the leading direction and the typical straight-line distance; two directions mean a wind shift across the box. Arriving air is traced ${brief.traj.back_hours} hours back from ${g.time || td.arrive}, and leaving air ${brief.traj.fwd_hours} hours on from the same time. One wind level, no vertical motion or spreading. Not a HYSPLIT run.`,
       { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.6, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
@@ -155,8 +155,8 @@ const sides = {
     const x = pos.x + pos.w + 0.4, w = W - MX - x, cw = (w - 0.62) / 2, first = td.series[0];
     const txt = (v, back) => (!v ? "–" : v.dir === "calm" ? "nearly calm" : `${back ? "from" : "toward"} ${v.dir}, ${v.km} km`);
     const body = [[headCell("Box", "left"), headCell(`Arrives, ${brief.traj.back_hours} h back`), headCell(`Leaves, ${brief.traj.fwd_hours} h on`)]];
-    for (const t of dom.targets) body.push([keyCell(t), plainCell(txt(td.targets[t.key].back[first.id], true)), plainCell(txt(td.targets[t.key].fwd[first.id], false))]);
-    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Air paths by target" });
+    for (const t of dom.areas) body.push([keyCell(t), plainCell(txt(td.areas[t.key].back[first.id], true)), plainCell(txt(td.areas[t.key].fwd[first.id], false))]);
+    s.addTable(body, { x, y: 1.25, w, colW: [0.62, cw, cw], rowH: [0.42].concat(body.slice(1).map(() => 0.34)), fontSize: 12, border: border(1.5), objectName: "Air paths by flight area" });
     s.addText(`Numbers follow the ${first.label}. Arriving air is traced back from ${td.arrive}; leaving air forward from ${td.release}. Distances are straight lines from the box centre. These paths follow one wind level with no vertical motion or spreading. They are not a HYSPLIT run.`,
       { x, y: 1.25 + 0.42 + (body.length - 1) * 0.34 + 0.2, w, h: 2.2, fontSize: 12, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Air path notes" });
   },
@@ -165,16 +165,16 @@ const sides = {
 // titles that say what the numbers show; the first wording that fits on one line wins
 const fitTitle = (...options) => options.find((t) => t.length <= 46) || options[options.length - 1];
 function nitrogenTitle(dom, day, lead) {
-  const n = nitro(dom, day), ranked = dom.targets.filter((t) => (n[t.key] || {}).nh3 != null).sort((a, b) => n[b.key].nh3 - n[a.key].nh3);
+  const n = nitro(dom, day), ranked = dom.areas.filter((t) => (n[t.key] || {}).nh3 != null).sort((a, b) => n[b.key].nh3 - n[a.key].nh3);
   if (!ranked.length) return `${lead}: nitrogen species`;
   const top = ranked.filter((t) => n[t.key].nh3 >= n[ranked[0].key].nh3 - 0.15).slice(0, 2);
   const where = list(top.map((t) => t.key)), v = f1(n[ranked[0].key].nh3);
   return fitTitle(`${lead}: ammonia is highest over ${where} (${v} ppb)`, `${lead}: ammonia peaks over ${where} (${v} ppb)`, `${lead}: ammonia peaks over ${where}`);
 }
-// how the two models compare on ammonia over the targets: the middle of the CAMS to GEOS-CF ratios
+// how the two models compare on ammonia over the flight areas: the middle of the CAMS to GEOS-CF ratios
 function camsTitle(dom, day, lead) {
   const rec = camsDay(dom, day);
-  const r = !rec || !rec.geoscf ? [] : dom.targets.map((t) => [(rec.cams[t.key] || {}).nh3, (rec.geoscf[t.key] || {}).nh3])
+  const r = !rec || !rec.geoscf ? [] : dom.areas.map((t) => [(rec.cams[t.key] || {}).nh3, (rec.geoscf[t.key] || {}).nh3])
     .filter(([c, g]) => c != null && g > 0).map(([c, g]) => c / g).sort((x, y) => x - y);
   if (!r.length) return fitTitle(`${lead}: ammonia and NOx in two models`, `${lead}: two models`);
   const mid = r.length % 2 ? r[(r.length - 1) / 2] : (r[r.length / 2 - 1] + r[r.length / 2]) / 2;
@@ -186,14 +186,14 @@ function camsTitle(dom, day, lead) {
 }
 function particleTitle(dom, day, lead) {
   const a = chemDay(dom, day).aerosol || {};
-  const smoke = dom.targets.filter((t) => ((a[t.key] || {}).smoke_max || 0) >= 10).map((t) => t.key);
-  const dust = dom.targets.filter((t) => ((a[t.key] || {}).dust_max || 0) >= 20).map((t) => t.key);
-  const fire = dom.targets.filter((t) => ((a[t.key] || {}).fires || 0) > 0).map((t) => t.key);
+  const smoke = dom.areas.filter((t) => ((a[t.key] || {}).smoke_max || 0) >= 10).map((t) => t.key);
+  const dust = dom.areas.filter((t) => ((a[t.key] || {}).dust_max || 0) >= 20).map((t) => t.key);
+  const fire = dom.areas.filter((t) => ((a[t.key] || {}).fires || 0) > 0).map((t) => t.key);
   const parts = [];
   if (smoke.length) parts.push(`smoke over ${list(smoke)}`);
   if (dust.length) parts.push(`dust over ${list(dust)}`);
   if (fire.length) parts.push(`a model fire in ${list(fire)}`);
-  if (!parts.length) return fitTitle(`${lead}: no smoke or dust of note over the targets`, `${lead}: no smoke or dust of note`);
+  if (!parts.length) return fitTitle(`${lead}: no smoke or dust of note over the flight areas`, `${lead}: no smoke or dust of note`);
   return fitTitle(`${lead}: ${parts.join(", ")}`, `${lead.replace(/ Day \d$/, "")}: ${parts.join(", ")}`, `${lead}: smoke, dust or fire near ${list([...new Set([...smoke, ...dust, ...fire])])}`);
 }
 
@@ -269,8 +269,8 @@ function particleTitle(dom, day, lead) {
       : "One chemistry model in this deck. ECMWF CAMS is added when the build has the Atmosphere Data Store key.",
     "Model ammonia follows an emission inventory with a seasonal cycle. It will not know about a field fertilized yesterday.",
     "Air paths follow one wind level, with no vertical motion or spreading. They are a first look, not a HYSPLIT or STILT run.",
-    "There are no good-day thresholds for chemistry yet. The tints only rank the targets.",
-    "Target boxes are placeholders until the flight plans arrive.",
+    "There are no good-day thresholds for chemistry yet. The tints only rank the flight areas.",
+    "The Midwest areas are placeholders until their flight plans arrive.",
   ]);
   s.addText(`Data credits: NASA GMAO (GEOS-CF); NOAA (RRFS, HRRR-Smoke, GFS).${cams ? ` Contains modified Copernicus Atmosphere Monitoring Service information ${brief.cycle.slice(0, 4)}; neither the European Commission nor ECMWF is responsible for any use that may be made of it.` : ""} Automated prototype, not an official NASA, NOAA or ECMWF product.`,
     { x: MX, y: 5.82, w: W - 2 * MX, h: 0.6, fontSize: 10, color: C.accent6, valign: "top", margin: 0, isTextBox: true, objectName: "Data credits" });

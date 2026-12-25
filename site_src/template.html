@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>FarmFlux forecast dashboard</title>
-<meta name="claude:search" content="Weather forecast dashboard for planning research flights over farmland in the US Midwest and California. It shows a stoplight table of precipitation, cloud, wind, temperature and soil conditions for each target area over five days, forecast maps by product and day, hourly time series for each target, a comparison of physics and AI weather models, and links to outside forecast resources. Light and dark themes, tabbed layout.">
+<meta name="claude:search" content="Weather forecast dashboard for planning research flights over farmland in the US Midwest and California. It shows a stoplight table of precipitation, cloud, wind, temperature and soil conditions for each flight area over five days, forecast maps by product and day, flight plans flown through the forecast, hourly time series for each area, a comparison of physics and AI weather models, and links to outside forecast resources. Light and dark themes, tabbed layout.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -86,7 +86,7 @@ table.stop td.c button.sel { outline: 3px solid var(--ink); outline-offset: 1px;
 .detail { border: 1px solid var(--line); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
 .detail dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px 18px; margin: 0; }
 .detail dt { font-size: 12.5px; color: var(--muted); } .detail dd { margin: 0; font-variant-numeric: tabular-nums; }
-.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; }
+.pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 figure { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 figure .paper { background: var(--paper); border-radius: 8px; padding: 8px; border: 1px solid var(--line); }
 figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
@@ -126,6 +126,23 @@ table.chem td.vv div { display: flex; align-items: center; justify-content: cent
 table.plain { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
 table.plain th, table.plain td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
 table.plain th { color: var(--muted); font-weight: 600; font-size: 13px; }
+/* flights: the plan on a map beside the forecast along it. Both sit on white paper, like every other figure here */
+.flight { display: grid; grid-template-columns: minmax(300px, 5fr) minmax(0, 8fr); gap: 14px; align-items: start; }
+.flight .paper { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px; min-width: 0; color: #1c2430; }
+.flight svg { display: block; width: 100%; height: auto; font-family: var(--body); touch-action: pan-y; }
+.flight .side { position: sticky; top: 108px; }
+.flight .side .paper { max-width: 640px; margin: 0 auto; }
+.row.player input[type=range] { max-width: none; }
+.readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px 14px; font-size: 13px; font-variant-numeric: tabular-nums; min-height: 92px; }
+.readout div span { display: block; color: var(--muted); font-size: 12px; }
+.readout .wide { grid-column: 1 / -1; font-size: 14.5px; }
+.flight + .scroll tr.flux td, .glance td { cursor: pointer; }
+tr.quiet td { color: var(--muted); }
+tr.on td { background: var(--panel); }
+table.stop td.c button .two { display: flex; flex-direction: column; align-items: center; line-height: 1.12; font-size: 12px; }
+table.stop td.c button .two small { font-size: 11px; font-weight: 500; }
+ul.notes { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+@media (max-width: 900px) { .flight { grid-template-columns: minmax(0, 1fr); } .flight .side { position: static; } }
 .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .links ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .links li span { color: var(--muted); font-size: 13px; }
@@ -145,7 +162,7 @@ footer p { margin: 0 0 6px; max-width: 110ch; }
       <span class="draft">Automated draft · prototype</span>
     </div>
     <nav class="tabs" id="tabs" aria-label="Views">
-      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#chemistry">Chemistry</a><a href="#trajectories">Trajectories</a><a href="#targets">Targets</a>
+      <a href="#overview">Overview</a><a href="#now">Now</a><a href="#maps">Maps</a><a href="#chemistry">Chemistry</a><a href="#trajectories">Trajectories</a><a href="#flights">Flights</a>
       <a href="#outlook">Days 4 to 6</a><a href="#links">Links</a><a href="#method">Method</a>
     </nav>
   </div>
@@ -178,17 +195,17 @@ const PRODUCTS = [
   { id: "pbl", name: "Boundary layer and wind", perDay: true }, { id: "refs", name: "Ensemble chances", perDay: true },
   { id: "icing", name: "Icing by altitude", perDay: true },
   { id: "compare_d1", name: "Model agreement", note: "This product is for Day 1 only: each model at the same time, side by side." },
-  { id: "flyable", name: "Flyable hours", note: "This product shows all three days in one figure." },
+  { id: "flyable", name: "Dry hours, no low ceiling", note: "This product shows all three days in one figure." },
   { id: "steady", name: "Wind steadiness", note: "This product shows all three days in one figure." },
   { id: "soil", name: "Soil", perDay: true },
 ];
 let B = null;
-const st = { dom: "midwest", product: "wx", day: 1, target: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field", noaa: null };
+const st = { dom: "midwest", product: "wx", day: 1, area: null, cell: null, cprod: "nitrogen", cday: 1, sat: "no2", tview: "grid", thour: null, tprod: "traj", tday: 1, nh3view: "field", noaa: null, plan: null, fday: 1, toff: 10, wall: "rh" };
 try { Object.assign(st, JSON.parse(localStorage.getItem("ff-view") || "{}")); } catch (e) {}
-const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, target: st.target, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour, tday: st.tday, nh3view: st.nh3view, noaa: st.noaa })); } catch (e) {} };
+const save = () => { try { localStorage.setItem("ff-view", JSON.stringify({ dom: st.dom, product: st.product, day: st.day, area: st.area, cprod: st.cprod, cday: st.cday, sat: st.sat, tview: st.tview, thour: st.thour, tday: st.tday, nh3view: st.nh3view, noaa: st.noaa, plan: st.plan, fday: st.fday, toff: st.toff, wall: st.wall })); } catch (e) {} };
 const dom = () => B.domains[st.dom] || B.domains[Object.keys(B.domains)[0]];
 const fig = (id) => dom().figures.find((f) => f.id === id);
-const view = () => (["overview", "now", "maps", "chemistry", "trajectories", "targets", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+const view = () => (["overview", "now", "maps", "chemistry", "trajectories", "flights", "outlook", "links", "method"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 
 function figure(f, alt) {
   if (!f) return el("p", { class: "sub" }, "This product is not available for this run.");
@@ -203,8 +220,19 @@ function seg(items, current, onpick, label) {
 function statusBtn(cat, text, soft, split, label, key) {
   const cls = cat == null ? "sn" : "s" + cat + (soft ? " soft" : "");
   return el("button", { type: "button", class: cls + (st.cell === key ? " sel" : ""), title: label, "aria-label": label,
-    onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, text + (split ? "?" : ""));
+    onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, text, split ? "?" : "");
 }
+
+// a region that gets the weather products and nothing else
+const weatherOnly = (d) => `${d.name} is the area for test flights, so it has the weather products only. Chemistry, trajectories and the satellite checks cover the Midwest and California.`;
+// how the wind column gets its color, area by area
+const deg3 = (v) => String(Math.round(v) % 360).padStart(3, "0") + "°";
+const windWords = (d) => {
+  const has = d.areas.filter((t) => t.wind), none = d.areas.filter((t) => !t.wind);
+  const best = (t) => t.wind.best.map((b) => `${compass(b)} ${deg3(b)}`).join(" or ");
+  return (has.length ? `W is colored by wind direction, with limits for each area: green within ${has[0].wind.good_within}° of the best direction, red more than ${has[0].wind.poor_beyond}° off. Best from ` + has.map((t) => `${best(t)} for ${t.key}${t.wind.good_within !== has[0].wind.good_within || t.wind.poor_beyond !== has[0].wind.poor_beyond ? ` (green within ${t.wind.good_within}°, red beyond ${t.wind.poor_beyond}°)` : ""}`).join(", ") + ". " : "")
+    + (none.length ? `${none.map((t) => t.key).join(", ").replace(/, ([^,]*)$/, " and $1")} ${none.length > 1 ? "have" : "has"} no wind color yet, because no flight plan or best direction is set.` : "");
+};
 
 function overview() {
   const d = dom();
@@ -220,7 +248,7 @@ function overview() {
   }
   tbl.append(el("thead", {}, h1, h2));
   const body = el("tbody");
-  for (const t of d.targets) {
+  for (const t of d.areas) {
     const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
     for (const day of d.days) {
       const c = (d.table[t.key] || {})[String(day.day)];
@@ -232,7 +260,7 @@ function overview() {
       const cb = c.C.cu ? el("button", { type: "button", class: "scu" + (st.cell === key ? " sel" : ""), title: `${w}fair-weather cumulus flag, low cloud ${r0(c.C.lcc)}%`, onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, "Cu")
         : statusBtn(c.C.cat, r0(c.C.lcc), soft, c.C.split, `${w}clouds ${CAT[c.C.cat] || "no data"}, low cloud ${r0(c.C.lcc)}%`, key);
       tr.append(cellTd(1, cb));
-      tr.append(cellTd(2, statusBtn(c.W.cat, r0(c.W.ws), soft, c.W.split, `${w}wind ${CAT[c.W.cat] || "no data"}, ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}`, key)));
+      tr.append(cellTd(2, statusBtn(c.W.cat, el("span", { class: "two" }, compass(c.W.wd) + (c.W.split && c.W.cat != null ? "?" : ""), el("small", {}, r0(c.W.ws))), soft, false, `${w}wind from ${compass(c.W.wd)}, ${f1(c.W.ws)} m/s, ${t.wind ? `${CAT[c.W.cat] || "no data"}: ${r0(c.W.off)}° from the best direction for the flux lines` : "no best direction set for this area"}`, key)));
       tr.append(cellTd(3, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}maximum temperature ${f1(c.T.tmax)} °C (no judgement)`, key)));
       tr.append(cellTd(4, statusBtn(c.S.cat ?? null, S_SHORT[c.S.label] || "–", soft, false, `${w}soil ${c.S.label || "no data"}${c.S.cat != null ? ", " + CAT[c.S.cat] : ""}`, key)));
     }
@@ -241,7 +269,8 @@ function overview() {
   tbl.append(body);
   const out = [el("section", { class: "card" },
     el("h2", {}, `${d.name}: five-day draft outlook`),
-    el("p", { class: "sub" }, "Each cell covers the 10:00 to 16:00 local flight window over one target box. P shows the share of the box with precipitation of any type (%), C low cloud cover (%), W boundary-layer wind (m/s), T the afternoon maximum (°C) and S the soil state. Select a cell to see the numbers behind it."),
+    el("p", { class: "sub" }, "Each cell covers the 10:00 to 16:00 local flight window over one flight area. P shows the share of the box with precipitation of any type (%), C low cloud cover (%), W where the boundary-layer wind comes from with its speed below (m/s), T the afternoon maximum (°C) and S the soil state. Select a cell to see the numbers behind it."),
+    el("p", { class: "sub" }, windWords(d)),
     el("div", { class: "scroll" }, tbl),
     el("div", { class: "key" },
       el("span", {}, el("i", { style: "background:var(--good)" }), "favorable"), el("span", {}, el("i", { style: "background:var(--warn)" }), "marginal"),
@@ -249,8 +278,8 @@ function overview() {
       el("span", {}, el("i", { style: "background:var(--good-soft)" }), "lighter: days 4 and 5, global models only"), el("span", {}, "? models disagree")),
     st.cell ? detail() : null,
     el("div", { class: "heads" }, d.days.map((day) => el("div", {}, el("b", {}, `Day ${day.day} · ${day.label}`), day.headline))))];
-  out.push(el("section", { class: "card" }, el("h2", {}, "Where and when the draft criteria are met"),
-    el("p", { class: "sub" }, "Hours in the flight window that are dry, free of ceilings below 5,000 ft and have 2 to 10 m/s of boundary-layer wind. Outlines show which limit is in the way."), figure(fig("flyable"))));
+  out.push(el("section", { class: "card" }, el("h2", {}, "Dry hours without a low ceiling"),
+    el("p", { class: "sub" }, "Hours in the flight window that are dry and free of ceilings below 5,000 ft. Outlines show which of the two is in the way. Wind is left out, because the best direction differs from area to area."), figure(fig("flyable"))));
   const wpc = B.external.filter((e) => e.kind === "wpc"), spc = B.external.filter((e) => e.kind === "spc");
   // one chart at a time, large: five across made them too small to read
   const charts = [
@@ -271,7 +300,7 @@ function overview() {
 }
 function detail() {
   const [tk, dayN] = st.cell.split("|");
-  const d = dom(), t = d.targets.find((x) => x.key === tk), day = d.days.find((x) => String(x.day) === dayN);
+  const d = dom(), t = d.areas.find((x) => x.key === tk), day = d.days.find((x) => String(x.day) === dayN);
   const c = (d.table[tk] || {})[dayN];
   if (!c || !t) return null;
   const pill = (cat) => el("span", { class: "pill " + (cat == null ? "sn" : "s" + cat + (c.coarse ? " soft" : "")) }, cat == null ? "no data" : CAT[cat]);
@@ -280,11 +309,11 @@ function detail() {
   return el("div", { class: "detail" },
     el("div", { class: "row" }, el("h3", {}, `${t.name} · Day ${day.day}, ${day.label}`),
       el("button", { class: "btn", type: "button", onclick: () => { st.day = Math.min(3, day.day); st.product = "clouds"; save(); location.hash = "maps"; } }, "Open the maps"),
-      el("button", { class: "btn", type: "button", onclick: () => { st.target = t.key; save(); location.hash = "targets"; } }, "Open the time series")),
+      el("button", { class: "btn", type: "button", onclick: () => { st.area = t.key; save(); location.hash = "flights"; } }, "Open the time series")),
     el("dl", {},
       el("div", {}, el("dt", {}, "Precipitation"), el("dd", {}, pill(c.P.cat), ` on ${r0(c.P.share)}% of the box, mean ${f1(c.P.rain_mm)} mm liquid equivalent` + (c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : "") + (c.P.spc ? `, SPC ${c.P.spc}` : ""))),
       el("div", {}, el("dt", {}, "Clouds"), el("dd", {}, pill(c.C.cat), ` low cloud ${r0(c.C.lcc)}%` + (c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : "") + (c.C.cu ? ", fair-weather cumulus flag" : ""))),
-      el("div", {}, el("dt", {}, "Wind"), el("dd", {}, pill(c.W.cat), ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
+      el("div", {}, el("dt", {}, "Wind"), el("dd", {}, t.wind ? pill(c.W.cat) : null, ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}` + (c.W.off != null ? `, ${r0(c.W.off)}° from the best direction (${t.wind.best.map(deg3).join(" or ")})` : ", no best direction set for this area") + `, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
       el("div", {}, el("dt", {}, "Temperature"), el("dd", {}, `${c.T.label || "–"}, maximum ${f1(c.T.tmax)} °C` + (c.T.tsoil != null ? `, soil ${f1(c.T.tsoil)} °C` : ""))),
       el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null || c.S.rain_obs != null ? ", precipitation before it: " + (c.S.rain_obs != null ? `${f1(c.S.rain_obs)} mm measured in the ${c.S.obs_hours} h before the model run and ${f1(c.S.rain_prior ?? 0)} mm forecast in the ${c.S.prior_hours} h after it` : `${f1(c.S.rain_prior)} mm forecast in the ${c.S.prior_hours} h after the model run`) : "")))),
     rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Precip, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
@@ -293,28 +322,28 @@ function detail() {
 // maps drawn for every hour of the flight window: where a product has them, the card plays through them
 const WXHOURS = {
   wx: { title: (l) => `Cloud, ceiling and wind hour by hour, ${l}`, what: "the weather change",
-    head: ["Target box", "Precipitation, % of box", "Low cloud, %", "Ceiling under 3,000 ft, % of box", "Ceiling under 5,000 ft, % of box", "Wind, m/s", "From", "Gusts, m/s", "Boundary layer, m", "Temperature, °C"],
+    head: ["Flight area", "Precipitation, % of box", "Low cloud, %", "Ceiling under 3,000 ft, % of box", "Ceiling under 5,000 ft, % of box", "Wind, m/s", "From", "Gusts, m/s", "Boundary layer, m", "Temperature, °C"],
     cells: (r) => [r0(r.rain_share), r0(r.lcc), r0(r.ceil3), r0(r.ceil5), f1(r.ws), compass(r.wd) || "–", r0(r.gust), r0(r.hpbl), f1(r.t2m)],
-    sub: (fr, rec) => `Means over each target box for ${fr.time}, from ${rec.model}. Precipitation and ceilings are the share of the box they cover. The three-times figures of each field are under the next three buttons.` },
+    sub: (fr, rec) => `Means over each flight area for ${fr.time}, from ${rec.model}. Precipitation and ceilings are the share of the box they cover. The three-times figures of each field are under the next three buttons.` },
   refs: { title: (l) => `Ensemble chance of precipitation and low ceilings, ${l}`, what: "the chances change",
-    head: ["Target box", "Chance of precipitation in the hour, %", "Chance of a ceiling under 3,000 ft, %", "Chance of a ceiling under 6,000 ft, %"],
+    head: ["Flight area", "Chance of precipitation in the hour, %", "Chance of a ceiling under 3,000 ft, %", "Chance of a ceiling under 6,000 ft, %"],
     cells: (r) => [r0(r.p_rain), r0(r.p_ceil3k), r0(r.p_ceil6k)],
-    sub: (fr) => `Mean chance over each target box for ${fr.time}, from the REFS ensemble.` },
+    sub: (fr) => `Mean chance over each flight area for ${fr.time}, from the REFS ensemble.` },
   icing: { title: (l) => `Where icing is possible by altitude, ${l}`, what: "the icing layers change",
-    head: () => ["Target box", ...((B.icing && B.icing.layers) || [])],
+    head: () => ["Flight area", ...((B.icing && B.icing.layers) || [])],
     cells: (rows) => rows.map((x) => (x.share == null ? "–" : `${r0(x.share)}%`)),
-    sub: (fr) => `Share of each target box with at least 0.05 g/m³ of supercooled liquid water in the layer, for ${fr.time}. A dash means the ground is above the layer. Worked out from RRFS, not an official icing forecast.` },
+    sub: (fr) => `Share of each flight area with at least 0.05 g/m³ of supercooled liquid water in the layer, for ${fr.time}. A dash means the ground is above the layer. Worked out from RRFS, not an official icing forecast.` },
   compare_d1: { title: (l) => `Do the models agree? ${l}`, what: "the models differ" },
 };
 // the soil of one forecast day, box by box: its state, and the precipitation before 1 pm on that day
 function soilTable(d, day) {
   const th = B.thresholds, L = th.s_precip_lookback_h, o = d.observed_precip || {}, od = (o.days || {})[day] || {};
-  const rows = d.targets.map((t) => [t, ((d.table[t.key] || {})[day] || {}).S]).filter(([, s]) => s && s.label);
+  const rows = d.areas.map((t) => [t, ((d.table[t.key] || {})[day] || {}).S]).filter(([, s]) => s && s.label);
   if (!rows.length) return [];
   const mm = (x) => (x == null ? "–" : x < 0.05 ? "0" : f1(x));
   const pill = (cat, txt) => el("span", { class: "pill s" + cat }, txt);
   const fc = od.fcst_hours ?? (rows.find(([, s]) => s.prior_hours) || [null, {}])[1].prior_hours;
-  const head = ["Target box", "Soil state", "Soil temperature, warmest in the window, °C", `Coldest in the ${th.s_thaw_lookback_h} h before, °C`, "Soil moisture, m³/m³",
+  const head = ["Flight area", "Soil state", "Soil temperature, warmest in the window, °C", `Coldest in the ${th.s_thaw_lookback_h} h before, °C`, "Soil moisture, m³/m³",
     "Measured before the model run, mm", `Share of the box with ${th.recent_rain_mm} mm or more measured, %`, "Forecast after the model run, mm", "Both together, mm"];
   const body = rows.map(([t, s]) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
     el("td", {}, s.cat != null ? pill(s.cat, s.label) : s.label),
@@ -334,8 +363,8 @@ function smapBlock(d) {
   if (!r || !f) return [];
   const f2 = (x) => (x == null ? "–" : x.toFixed(2));
   const signed = (x) => (x == null ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(2));
-  const rows = d.targets.map((t) => [t, r.targets[t.key]]).filter(([, v]) => v);
-  const head = ["Target box", "SMAP soil moisture, m³/m³", `By the soil rule's limits (dry under ${s.dry.toFixed(2)}, wet from ${s.wet.toFixed(2)})`,
+  const rows = d.areas.map((t) => [t, r.areas[t.key]]).filter(([, v]) => v);
+  const head = ["Flight area", "SMAP soil moisture, m³/m³", `By the soil rule's limits (dry under ${s.dry.toFixed(2)}, wet from ${s.wet.toFixed(2)})`,
     "Model over the same places, m³/m³", "SMAP minus model", "Share of the box with a SMAP value, %", "Share of recommended quality, %", "Newest pass"];
   const body = rows.map(([t, v]) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
     el("td", {}, f2(v.sm)), el("td", {}, v.state || "no value"), el("td", {}, f2(v.model)), el("td", {}, signed(v.diff)),
@@ -366,11 +395,11 @@ function maps() {
   const at = (h) => frames.findIndex((x) => x.h === h), mid = frames[Math.min(rec.mid || 0, frames.length - 1)].h;
   const start = Math.max(0, st.thour != null && at(st.thour) >= 0 ? at(st.thour) : at(mid));
   const subNode = el("p", { class: "sub" }, ""), bodyNode = el("tbody", {});
-  const numbers = (fr) => fr.boxes || fr.targets;
+  const numbers = (fr) => fr.boxes || fr.areas;
   const player = pathPlayer(frames, start, (fr) => {
     if (!H.cells) return;
     subNode.textContent = H.sub(fr, rec);
-    bodyNode.replaceChildren(...d.targets.map((t) => { const r = (numbers(fr) || {})[t.key];
+    bodyNode.replaceChildren(...d.areas.map((t) => { const r = (numbers(fr) || {})[t.key];
       return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...(r ? H.cells(r) : []).map((c) => el("td", {}, c))); }));
   });
   const head = typeof H.head === "function" ? H.head() : H.head;
@@ -449,7 +478,7 @@ const NH3V = [{ id: "field", name: "Smoothed maps" }, { id: "dots", name: "Each 
 function nh3Card(d, kinds, k) {
   const nc = B.nh3check, rec = nc.domains[d.key], a = rec.all;
   const val = (v) => el("td", { class: "v", style: v != null ? tint("col", v) : null }, v == null ? "–" : v.toFixed(1));
-  const rows = d.targets.map((t) => { const x = rec.targets[t.key] || {};
+  const rows = d.areas.map((t) => { const x = rec.areas[t.key] || {};
     return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), el("td", {}, x.n == null ? "–" : String(x.n)), el("td", {}, x.n ? String(x.detected) : "–"),
       val(x.tropess), val(x.geoscf), val(x.cams), el("td", {}, x.highest == null ? "–" : x.highest.toFixed(1))); });
   const corr = [a.r_geoscf != null ? `${a.r_geoscf.toFixed(2).replace("-", "−")} for GEOS-CF` : null, a.r_cams != null ? `${a.r_cams.toFixed(2).replace("-", "−")} for CAMS` : null].filter(Boolean);
@@ -467,7 +496,7 @@ function nh3Card(d, kinds, k) {
     nc.smooth_km && nv === "field" ? el("p", { class: "sub" }, `Each map is the average of the values at the soundings, weighted by distance with a Gaussian ${nc.smooth_km} km wide. The two models are read at the same soundings and smoothed the same way, so the three maps can be compared directly. Dots on the TROPESS map mark where it detected ammonia in fewer than 1 in ${Math.round(1 / (nc.few || 0.25))} soundings: there a low value means little signal, not little ammonia.`) : null,
     el("p", { class: "sub" }, `${rec.n.toLocaleString("en-US")} daytime soundings fall in this region, taken from ${rec.pass_utc} UTC; TROPESS detected ammonia (${nc.detect} or more) in ${a.detected.toLocaleString("en-US")} of them. Across all of them the means are ${means.join(", ")}.` + (corr.length ? ` Sounding by sounding, the correlation with TROPESS is ${corr.join(" and ")}.` : "") + (nc.cams ? "" : " CAMS is not in this build.")),
     el("div", { class: "scroll" }, el("table", { class: "plain", style: "min-width:640px" },
-      el("thead", {}, el("tr", {}, ["Target box", "Soundings", "With ammonia detected", "TROPESS", "GEOS-CF", "CAMS", "TROPESS highest"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
+      el("thead", {}, el("tr", {}, ["Flight area", "Soundings", "With ammonia detected", "TROPESS", "GEOS-CF", "CAMS", "TROPESS highest"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
     el("p", { class: "sub" }, `Means in 10¹⁵ molecules per cm² over the soundings in each box, shown when a box has at least ${nc.min_n}; each model is read at the place and time of every sounding. TROPESS retrieves a thin sample, about one sounding every 70 km a day, so a box holds only a few a day. Where CrIS has little signal, over cold ground or thick cloud, the retrieval stays near its starting guess of about 0.25, so a low TROPESS value means nothing was detected and not a measured low. No averaging kernels are applied to the models, which matters more for ammonia than for NO2, so read this for where the ammonia is and for large differences in amount. GEOS-CF is the tropospheric column and CAMS the whole column, which for ammonia is nearly the same.`));
 }
 function satCard(d) {
@@ -482,7 +511,7 @@ function satCard(d) {
   const num = (v) => (Math.abs(v) < 0.05 ? "0.0" : v.toFixed(1).replace("-", "−"));
   const val = (v, ok) => el("td", { class: "v", style: ok && v >= 0.05 ? tint(k.id, v) : null }, ok ? num(v) : "–");
   const seen = (cover) => el("td", {}, cover == null ? "–" : r0(cover) + "%");
-  const rows = d.targets.map((t) => { const x = r.targets[t.key] || {};
+  const rows = d.areas.map((t) => { const x = r.areas[t.key] || {};
     return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), val(x.tempo, shown(x.tempo, x.tempo_cover)), seen(x.tempo_cover),
       val(x.tropomi, shown(x.tropomi, x.tropomi_cover)), seen(x.tropomi_cover), val(x.geoscf, x.geoscf != null), val(x.cams, x.cams != null)); });
   const when = [rec.passes && rec.passes.length ? `TROPOMI passed over this region near ${rec.passes.join(" and ")}.` : "TROPOMI has no usable pass over this region for that day.",
@@ -500,7 +529,7 @@ function satCard(d) {
     figure(fig(`sat_${k.id}`)),
     el("p", { class: "sub" }, when),
     el("div", { class: "scroll" }, el("table", { class: "plain" },
-      el("thead", {}, el("tr", {}, ["Target box", "TEMPO", "Box seen", "TROPOMI", "Box seen", "GEOS-CF", "CAMS"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
+      el("thead", {}, el("tr", {}, ["Flight area", "TEMPO", "Box seen", "TROPOMI", "Box seen", "GEOS-CF", "CAMS"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
     el("p", { class: "sub" }, `Box means in 10¹⁵ molecules per cm². A satellite mean is shown when the satellite measured at least ${r0(sc.min_cover)}% of the box; the model means cover the whole box, so compare with care where a box is partly cloudy. ${how} The satellite columns are used as delivered and no averaging kernels are applied to the models, so differences of a few tens of percent are within what this simple check can resolve. Negative satellite values are noise or bias, most common at low sun and over snow, and are kept so the means are not skewed. TEMPO's near-real-time data are provisional.`));
 }
 // One card that shows a product a day: a row of products (when there are several), a row of days, the figure and its numbers.
@@ -535,8 +564,8 @@ function productCard(d, list, prodKey, dayKey) {
     const midHour = cd.hours && cd.hours[cd.mid] ? cd.hours[cd.mid].h : null;
     if (p.id === "nitrogen" && cd.nitrogen) {
       const hasPbl = [cd.nitrogen, ...hourly.map((x) => x.nitrogen)].some((n) => n && Object.values(n).some((r) => r && r.pbl != null));
-      head = ["Target box", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³", ...(hasPbl ? ["Mixing layer, m"] : [])];
-      const nRows = (nit) => d.targets.map((t) => { const r = (nit || {})[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an"), ...(hasPbl ? [r && r.pbl != null ? r0(r.pbl) : "–"] : [])]); });
+      head = ["Flight area", "NH3, ppb", "NO + NO2, ppb", "HNO3, ppb", "NH3 column", "NO2 column", "Ammonium + nitrate particles, µg/m³", ...(hasPbl ? ["Mixing layer, m"] : [])];
+      const nRows = (nit) => d.areas.map((t) => { const r = (nit || {})[t.key]; return row(t, [mm(r, "nh3"), mm(r, "nox"), mm(r, "hno3", (v) => v.toFixed(2)), mm(r, "nh3_col"), mm(r, "no2_col"), mm(r, "pm_an"), ...(hasPbl ? [r && r.pbl != null ? r0(r.pbl) : "–"] : [])]); });
       const nSub = (time) => `Box mean, with the highest grid value in brackets, for ${time} and the hour after. Columns are in 10¹⁵ molecules per cm².` +
         (hasPbl ? " Mixing layer is GEOS-CF's own boundary layer height, as a box mean. When it is shallow, in the morning and toward sunset, the same emissions give higher values near the ground while the column changes little." : "");
       if (hourly.length > 1) useHours(hourly, midHour, "the nitrogen species", (fr) => [nSub(fr.time), nRows(fr.nitrogen)]);
@@ -544,8 +573,8 @@ function productCard(d, list, prodKey, dayKey) {
     } else if (p.id === "cams" && cm && cm.days[day]) {
       const rec = cm.days[day], pair = (fr, t, k, kind) => [(fr.geoscf || {})[t.key], fr.cams[t.key]].map((r) => el("td", { class: "v", style: tint(kind, r && r[k]) }, r && r[k] != null ? f1(r[k]) : "–"));
       const cPbl = [rec, ...(rec.hours || [])].some((x) => x.geoscf && Object.values(x.geoscf).some((r) => r && r.pbl != null));
-      head = ["Target box", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS", ...(cPbl ? ["Mixing layer, m: GEOS-CF"] : [])];
-      const cRows = (fr) => d.targets.map((t) => { const g = (fr.geoscf || {})[t.key];
+      head = ["Flight area", "NH3, ppb: GEOS-CF", "NH3, ppb: CAMS", "NO + NO2, ppb: GEOS-CF", "NO + NO2, ppb: CAMS", "NH3 column: GEOS-CF", "NH3 column: CAMS", ...(cPbl ? ["Mixing layer, m: GEOS-CF"] : [])];
+      const cRows = (fr) => d.areas.map((t) => { const g = (fr.geoscf || {})[t.key];
         return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), ...pair(fr, t, "nh3", "nh3"), ...pair(fr, t, "nox", "nox"), ...pair(fr, t, "nh3_col", "col"), ...(cPbl ? [el("td", { class: "v" }, g && g.pbl != null ? r0(g.pbl) : "–")] : [])); });
       const cSub = (fr) => `Box means for ${fr.time}. GEOS-CF is NASA's forecast at 0.25 degree and gives the mean of the hour; CAMS is ECMWF's at 0.4 degree (${B.cams.run} run) and gives one moment.` +
         (fr.geoscf ? "" : ` NASA's newest GEOS-CF forecast${B.chem && B.chem.geoscf && B.chem.geoscf.run ? ` (${B.chem.geoscf.run} run)` : ""} does not reach this hour, so only CAMS is shown here.`) +
@@ -557,8 +586,8 @@ function productCard(d, list, prodKey, dayKey) {
       else { rows = cRows(rec); sub = cSub(rec); }
     } else if (p.id === "emission" && cd.emission) {
       const E = cd.emission, inv = (B.chem.camsemis || {}).fields || {}, v = (r, k, f = f1) => (r && r[k] != null ? f(r[k]) : "–");
-      head = ["Target box", "Farm NH3: GEOS-CF, mean of the day", "Farm NH3: CAMS inventory, mean of the month", "Soil NO: GEOS-CF, mean of the day", "Soil NO: CAMS inventory, mean of the month", "Soil state in the draft table"];
-      rows = d.targets.map((t) => { const r = E[t.key], c = (d.table[t.key] || {})[String(day)];
+      head = ["Flight area", "Farm NH3: GEOS-CF, mean of the day", "Farm NH3: CAMS inventory, mean of the month", "Soil NO: GEOS-CF, mean of the day", "Soil NO: CAMS inventory, mean of the month", "Soil state in the draft table"];
+      rows = d.areas.map((t) => { const r = E[t.key], c = (d.table[t.key] || {})[String(day)];
         return row(t, [v(r, "e_nh3_day"), v(r, "e_nh3_cams"), v(r, "e_no_day", (x) => x.toFixed(2)), v(r, "e_no_cams", (x) => x.toFixed(2)), c && c.S.label ? c.S.label : "–"]); });
       sub = "Box means in ng per m² per s. These are what each model puts into the air, not measurements. " +
         (cd.emission_hours ? `GEOS-CF (NASA) is averaged over the local day, from ${cd.emission_hours} hourly values 3 hours apart. Its farm ammonia follows an inventory with a seasonal and a daily cycle, the same from one day to the next. Its soil NO comes from a soil model that follows the forecast weather, so it changes from day to day. ` : "GEOS-CF emissions were not available for this day. ") +
@@ -568,16 +597,16 @@ function productCard(d, list, prodKey, dayKey) {
           ". They are a stand-in for ECMWF's emissions and not the exact ones. CAMS does not publish the emissions its forecast applies, and since its May 2026 upgrade the forecast takes human-made emissions over North America from a merged inventory built on US EPA data (CAMS-GLOB-ANT-M1), which is not in the store. " : "The CAMS emission inventory was not available for this build. ") +
         "Neither model knows about a field fertilized yesterday. The soil state beside them comes from RRFS.";
     } else if (p.id === "particles" && cd.aerosol) {
-      head = ["Target box", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
-      const pRows = (aer, nit) => d.targets.map((t) => { const a = (aer || {})[t.key], r = (nit || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
+      head = ["Flight area", "Smoke, µg/m³ (RRFS)", "Dust, µg/m³ (RRFS)", "PM2.5 from all sources, µg/m³ (GEOS-CF)", "Model fires in the box"];
+      const pRows = (aer, nit) => d.areas.map((t) => { const a = (aer || {})[t.key], r = (nit || {})[t.key]; return row(t, [mm(a, "smoke"), mm(a, "dust"), mm(r, "pm25"), a && a.fires != null ? String(a.fires) : "–"]); });
       const pSub = (time) => `Box mean, with the highest grid value in brackets, 8 m above the ground${time ? `, at ${time}` : ""}. A model fire is a 3 km grid cell where the RRFS burns at 5 MW or more.`;
       if (hourly.length > 1) useHours(hourly, midHour, "smoke, dust and particles", (fr) => [pSub(fr.time), pRows(fr.aerosol, fr.nitrogen)]);
       else { rows = pRows(cd.aerosol, cd.nitrogen); sub = pSub(""); }
     } else if (p.id === "traj" && tview === "height") {
       shown = fig(`traj3d_d${day}`);
       const T3 = B.traj3d, bh = T3.back_hours, fh = T3.fwd_hours;
-      head = ["Target box", "Starts at", `${bh} hours before`, "Lowest and highest on the way in", `${fh} hours after`, "In the model's boundary layer on the way in"];
-      rows = d.targets.flatMap((t) => { const list = t3.targets[t.key] || [];
+      head = ["Flight area", "Starts at", `${bh} hours before`, "Lowest and highest on the way in", `${fh} hours after`, "In the model's boundary layer on the way in"];
+      rows = d.areas.flatMap((t) => { const list = t3.areas[t.key] || [];
         return list.map((x, i) => el("tr", {}, i === 0 ? el("td", { rowspan: String(list.length) }, el("b", {}, t.key), " " + t.name) : null,
           el("td", {}, metres(x.start_m)), el("td", {}, endText(x.back, true)),
           el("td", {}, x.back && x.back.ok ? `${metres(x.back.low_m)} to ${metres(x.back.high_m)}` : "–"), el("td", {}, endText(x.fwd, false)),
@@ -587,20 +616,20 @@ function productCard(d, list, prodKey, dayKey) {
       shown = fig(`trajgrid_d${day}`);
       const g = td.grid, bh = B.traj.back_hours, fh = B.traj.fwd_hours;
       const frames = (g.hours || []).filter((x) => fig(x.fig));
-      head = ["Target box", "Start points", `Air arrives, ${bh} h back`, `Already over the box ${bh} h before`, `Air leaves, ${fh} h on`, `Still over the box after ${fh} h`];
-      const gridRows = (targets) => d.targets.map((t) => { const r = targets[t.key]; return !r ? row(t, ["–", "–", "–", "–", "–"]) :
+      head = ["Flight area", "Start points", `Air arrives, ${bh} h back`, `Already over the box ${bh} h before`, `Air leaves, ${fh} h on`, `Still over the box after ${fh} h`];
+      const gridRows = (areas) => d.areas.map((t) => { const r = areas[t.key]; return !r ? row(t, ["–", "–", "–", "–", "–"]) :
         row(t, [`${r.back.n} (${r.nx} by ${r.ny})`, bundleText(r.back, true), `${r.back.inside} of ${r.back.n}`, bundleText(r.fwd, false), `${r.fwd.inside} of ${r.fwd.n}`]); });
       const gridSub = (time) => `Paths start from a grid of points about 60 km apart across each whole box and follow the ${g.series.label}. Arriving paths run ${bh} hours back from ${time}, and leaving paths run ${fh} hours on from the same time. A number after a direction is how many paths have their far end that way, so two directions in one box mean a wind shift across it. Air that was already over the box ${bh} hours before, or is still over it after ${fh} hours, is slow air in which the box's own emissions can build up. Distances are straight lines from each start point. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
       if (frames.length > 1) {
-        useHours(frames, g.hours[g.mid].h, "the paths", (fr) => [gridSub(fr.time), gridRows(fr.targets)]);
+        useHours(frames, g.hours[g.mid].h, "the paths", (fr) => [gridSub(fr.time), gridRows(fr.areas)]);
       } else {
-        rows = gridRows(g.targets);
+        rows = gridRows(g.areas);
         sub = gridSub(g.time || td.arrive);
       }
     } else if (p.id === "traj" && td) {
       const first = td.series[0], rest = td.series.slice(1);
-      head = ["Target box", `Air arrives (${first.label})`, `Air leaves (${first.label})`, ...rest.map((x) => x.label)];
-      rows = d.targets.map((t) => { const r = td.targets[t.key]; return row(t, [pathText(r.back[first.id], true), pathText(r.fwd[first.id], false),
+      head = ["Flight area", `Air arrives (${first.label})`, `Air leaves (${first.label})`, ...rest.map((x) => x.label)];
+      rows = d.areas.map((t) => { const r = td.areas[t.key]; return row(t, [pathText(r.back[first.id], true), pathText(r.fwd[first.id], false),
         ...rest.map((x) => `arrives ${pathText(r.back[x.id], true)}; leaves ${pathText(r.fwd[x.id], false)}`)]); });
       sub = `Arriving paths run ${B.traj.back_hours} hours back from ${td.arrive}. Leaving paths run ${B.traj.fwd_hours} hours on from ${td.release}. Distances are straight lines from the centre of the box. These paths follow one wind level with no vertical motion or spreading, so they are a first look and not a HYSPLIT or STILT run.`;
     }
@@ -618,11 +647,11 @@ function productCard(d, list, prodKey, dayKey) {
 function trajectories() {
   const d = dom(), card = productCard(d, CHEM.filter((x) => x.id === "traj"), "tprod", "tday");
   if (!card) return [el("section", { class: "card" }, el("h2", {}, "Trajectories"),
-    el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.traj <cycle> out/<run> and python -m farmflux.traj3d <cycle> out/<run>"))];
-  const kinds = [["Grid across each box", "Paths from a grid of points across each whole target box, one map for every hour of the flight window. Use the slider or Play to step through the hours and see how the inflow and outflow change."],
+    el("p", { class: "sub" }, B.traj ? weatherOnly(d) : "Not built for this run. Add the steps: python -m farmflux.traj <cycle> out/<run> and python -m farmflux.traj3d <cycle> out/<run>"))];
+  const kinds = [["Grid across each box", "Paths from a grid of points across each whole flight area, one map for every hour of the flight window. Use the slider or Play to step through the hours and see how the inflow and outflow change."],
     ["Box centre, wind sources compared", "Paths from the centre of each box with every wind source side by side, to see how much the models differ."],
     ["With height", "Paths that also rise and sink with the GFS vertical motion, started at three heights above the ground, with a panel under the maps that shows how high each path travels."]];
-  return [el("section", { class: "card" }, el("h2", {}, "Trajectories: where the air over each target comes from and where it goes"),
+  return [el("section", { class: "card" }, el("h2", {}, "Trajectories: where the air over each flight area comes from and where it goes"),
       el("p", { class: "sub" }, "Backward and forward trajectories (air paths) computed here from the forecast winds. Pick a view under \"Start points\" in the card below."),
       el("table", { class: "plain" }, el("tbody", {}, kinds.map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b))))),
       el("p", { class: "sub" }, "These are this page's own calculations, not HYSPLIT or STILT, and none of them mixes or spreads the air. HYSPLIT and STILT can replace them once NOAA's forecast-data registration is in place.")),
@@ -631,7 +660,7 @@ function trajectories() {
 function chemistry() {
   const d = dom(), ch = B.chem && B.chem.domains[d.key], tj = B.traj && B.traj.domains[d.key];
   if (!ch && !tj && !(B.satcheck && B.satcheck.domains[d.key]) && !(B.nh3check && B.nh3check.domains[d.key])) return [el("section", { class: "card" }, el("h2", {}, "Chemistry outlook"),
-    el("p", { class: "sub" }, "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
+    el("p", { class: "sub" }, B.chem ? weatherOnly(d) : "Not built for this run. Add the steps: python -m farmflux.chem <cycle> out/<run> and python -m farmflux.traj <cycle> out/<run>"))];
   const out = [], cf = B.chem && B.chem.geoscf;
   const ndays = d.days.filter((x) => ch && ch.days[x.day] && ch.days[x.day].nitrogen);
   if (ndays.length) {
@@ -640,7 +669,7 @@ function chemistry() {
       h1.append(el("th", { class: "gap" }), el("th", { class: "day", colspan: "3" }, `Day ${x.day} · ${x.label}`));
       h2.append(el("th", { class: "gap" }), el("th", { class: "g gl" }, "NH3"), el("th", { class: "g" }, "NOx"), el("th", { class: "g gr" }, "NH3 col."));
     }
-    const body = d.targets.map((t) => {
+    const body = d.areas.map((t) => {
       const tr = el("tr", {}, el("td", { class: "name" }, el("b", {}, t.key), el("span", {}, t.name)));
       for (const x of ndays) {
         const r = ch.days[x.day].nitrogen[t.key] || {};
@@ -652,7 +681,7 @@ function chemistry() {
       return tr;
     });
     out.push(el("section", { class: "card" },
-      el("h2", {}, "Nitrogen outlook by target"),
+      el("h2", {}, "Nitrogen outlook by flight area"),
       el("p", { class: "sub" }, `Box means for 1 to 2 pm local time from NASA GEOS-CF${cf ? ` (${cf.run} run)` : ""}. NH3 and NOx are near the surface in ppb; NH3 col. is the tropospheric column in 10¹⁵ molecules per cm². Darker means more, which is what the flights are looking for. There are no good-day thresholds yet.`),
       el("div", { class: "scroll" }, el("table", { class: "chem days" }, el("thead", {}, h1, h2), el("tbody", {}, body))),
       el("div", { class: "key" }, el("span", {}, "NH3, ppb:"), ...TINT.nh3.map(([lim, col], i) => el("span", {}, el("i", { style: `background:${col}` }), i === 0 ? `under ${lim}` : lim === Infinity ? `${TINT.nh3[i - 1][0]} or more` : `${TINT.nh3[i - 1][0]} to ${lim}`)),
@@ -678,22 +707,250 @@ function chemistry() {
         .map(([a, b]) => el("tr", {}, el("td", {}, el("b", {}, a)), el("td", {}, b)))))));
   return out;
 }
-function targets() {
-  const d = dom();
-  if (!d.targets.find((t) => t.key === st.target)) st.target = d.targets[0].key;
-  const t = d.targets.find((x) => x.key === st.target);
+// ---- flights: each plan flown through the forecast. The map and the charts share one moment, the "cursor":
+// moving along the charts, the slider, Play or a click on a row of the table all move the aircraft on the map.
+const SVGNS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs = {}, ...kids) => {
+  const n = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v);
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : document.createTextNode(k));
+  return n;
+};
+const FJSON = {};
+const getJSON = (u) => FJSON[u] || (FJSON[u] = fetch(u).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).catch((e) => { delete FJSON[u]; throw e; }));
+const INK = "#1c2430", INK2 = "#5b6675", RULE = "#d9dee5", WCAT = ["#2e9e44", "#d99a00", "#d8433b"];
+const ft = (v) => (v == null ? "–" : Math.round(v).toLocaleString("en-US") + " ft");
+const roundFt = (v) => (v == null ? "–" : (Math.round(v / 50) * 50).toLocaleString("en-US") + " ft");
+const hourName = (h) => (h === 12 ? "noon" : h < 12 ? `${h} am` : `${h - 12} pm`);
+// what the height panel can show; ramps run light to dark in one hue
+const WALLS = [
+  { id: "rh", name: "Humidity and cloud", unit: "Relative humidity, %", lo: 0, hi: 100, stops: ["#f7fbfb", "#cfe5e6", "#8fc3c8", "#4a94a0", "#1d5f70"] },
+  { id: "ws", name: "Wind speed", unit: "Wind speed, m/s", lo: 0, hi: 20, stops: ["#fcf8f1", "#f0dcb8", "#dcb06c", "#b87a30", "#74430f"] },
+  { id: "th", name: "Potential temperature", unit: "Potential temperature, °C", lo: null, hi: null, stops: ["#fbf7fb", "#e3d3ea", "#bd9bcd", "#8a5fa3", "#4e2a68"] },
+];
+const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const ramp = (stops, f) => { const x = Math.max(0, Math.min(1, f)) * (stops.length - 1), i = Math.min(stops.length - 2, Math.floor(x)), a = rgb(stops[i]), b = rgb(stops[i + 1]); return a.map((v, k) => Math.round(v + (b[k] - v) * (x - i))); };
+
+function flights() {
+  const d = dom(), F = B.flights, plans = F ? F.plans.filter((p) => p.domain === d.key) : [];
+  return [plans.length ? flightCard(d, F, plans) : el("section", { class: "card" }, el("h2", {}, "Flight plans flown through the forecast"),
+    el("p", { class: "sub" }, F && F.plans.length ? `There is no flight plan for ${d.key === "midwest" ? "the " : ""}${d.name} yet. ` : "No flight plan was flown in this build. ", ...addPlan())), areaCard(d)];
+}
+const addPlan = () => ["To add a plan or a new version, put its workbook in the ", el("a", { href: "https://github.com/nikob8/farmflux-forecast/tree/main/flightplans", target: "_blank", rel: "noopener" }, "flightplans folder"),
+  ", named like the ones there. The next update of this page flies it, and the wind colors of its area follow from its flux lines."];
+
+function flightCard(d, F, plans) {
+  const p = plans.find((x) => x.key === st.plan) || plans[0];
+  const days = [...new Set(Object.keys(p.runs).map((k) => Number(k.split("_")[0])))], offs = F.takeoffs.filter((h) => Object.keys(p.runs).some((k) => k.endsWith("_" + h)));
+  if (!st.plan && p.area) st.area = p.area;
+  const day = days.includes(st.fday) ? st.fday : days[0], off = offs.includes(st.toff) ? st.toff : (offs.includes(10) ? 10 : offs[0]);
+  const pick = (o) => { Object.assign(st, o); save(); render(); };
+  const dl = (n) => (d.days.find((x) => x.day === n) || {}).label || "";
+  const glance = plans.map((q) => el("tr", {}, el("td", { style: "white-space:nowrap" }, el("b", {}, q.name), ` v${q.version}`), ...days.map((n) => {
+    const r = q.runs[`${n}_${off}`];
+    if (!r) return el("td", {}, "–");
+    const tot = r.cats[0] + r.cats[1] + r.cats[2];
+    return el("td", { onclick: () => pick({ plan: q.key, fday: n, area: q.area || st.area }) }, ...r.cats.map((c, i) => (c ? el("span", { class: "pill s" + i, style: "margin-right:4px", title: `${c} of ${tot} flux legs: wind direction ${CAT[i]}` }, String(c)) : null)),
+      ` ${f1(r.ws)} m/s from ${compass(r.wd)}, boundary layer ${roundFt(r.pbl)}` + (r.rain >= 0.1 ? ", precipitation on the way" : "") + (r.cloud >= 5 ? ", cloud at flight level" : ""));
+  })));
+  const host = el("div", {}, el("p", { class: "sub" }, "Loading the flight."));
+  const run = p.runs[`${day}_${off}`];
+  Promise.all([getJSON(p.file), run ? getJSON(run.file) : null]).then(([path, rec]) => { host.replaceChildren(...(rec ? flightView(d, F, p, path, rec, run) : [el("p", { class: "sub" }, "The forecast does not reach this flight.")])); })
+    .catch(() => host.replaceChildren(el("p", { class: "sub" }, "The flight could not be loaded. Reload the page to try again.")));
+  const best = p.best_wind ? `Best wind for the flux lines together: from ${compass(p.best_wind[0])} (${r0(p.best_wind[0])}°) or ${compass(p.best_wind[1])} (${r0(p.best_wind[1])}°).` : "";
+  return el("section", { class: "card" }, el("h2", {}, "Flight plans flown through the forecast"),
+    el("p", { class: "sub" }, `Each plan is flown through ${F.model}: at every half minute the model is read where the aircraft would be at that time and height. These are preliminary plans, and this is not a flight weather briefing.`),
+    el("div", { class: "row" }, seg(plans.map((x) => ({ id: x.key, name: `${x.name} v${x.version}` })), p.key, (v) => pick({ plan: v, area: (plans.find((x) => x.key === v) || {}).area || st.area }), "Flight plan"),
+      seg(days.map((n) => ({ id: n, name: `Day ${n} · ${dl(n)}` })), day, (v) => pick({ fday: v }), "Day"),
+      seg(offs.map((h) => ({ id: h, name: hourName(h) })), off, (v) => pick({ toff: v }), "Take-off"), el("span", { class: "sub" }, "take-off, local time")),
+    el("div", { class: "scroll" }, el("table", { class: "plain glance", style: "min-width:760px" }, el("thead", {}, el("tr", {}, el("th", {}, `Take-off ${hourName(off)}`), ...days.map((n) => el("th", {}, `Day ${n} · ${dl(n)}`)))), el("tbody", {}, glance))),
+    el("p", { class: "sub" }, `The colored numbers count the flux legs by wind direction: green within ${p.limits ? p.limits[0] : 30}° of crossing the line at a right angle, yellow up to ${p.limits ? p.limits[1] : 60}°, red closer to blowing along it. ${best}`),
+    host,
+    el("details", {}, el("summary", {}, "How the plan was read, and how to add one"), el("ul", { class: "notes" },
+      el("li", {}, "PD is flown at 20,000 ft above sea level, MIN at 50 ft and ABL at 10,000 ft above the ground. Other heights are feet above the ground. The charts leave out the transits."),
+      el("li", {}, "Times are the ones in the workbook. Climbs start right after a waypoint and descents end at the next one, at 1,500 ft per minute or faster when the plan leaves less time."),
+      el("li", {}, "Extra time in a leg to a low approach is spent at the airport, with the low pass at its end."),
+      ...p.remarks.map((r) => el("li", {}, r.charAt(0).toUpperCase() + r.slice(1) + ".")), el("li", {}, ...addPlan()))));
+}
+
+function flightView(d, F, p, path, rec, run) {
+  const N = path.t.length, t0 = path.t[0], t1 = path.t[N - 1], start = run.takeoff;
+  const off0 = (() => { const m = /, (\d+)(?::(\d+))? (am|pm)/.exec(start); return ((Number(m[1]) % 12) + (m[3] === "pm" ? 12 : 0)) * 60 + Number(m[2] || 0); })();
+  const tz = start.split(" ").pop();
+  const clock = (m) => { const x = Math.round(off0 + m), h = Math.floor(x / 60) % 24; return `${h % 12 || 12}:${String(x % 60).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`; };
+  const res = Object.fromEntries(rec.legs.map((r) => [r.i, r]));
+  const flux = path.legs.map((l, i) => ({ ...l, i })).filter((l) => l.flux);
+  flux.forEach((l, k) => { l.n = k + 1; });
+  const num = Object.fromEntries(flux.map((l) => [l.i, l.n]));
+  const legName = (l) => (l.a === l.b ? `${l.kind} at ${l.a}` : `${l.a} to ${l.b}`);
+  let cur = Math.max(0, path.t.findIndex((t) => t >= (flux[0] || path.legs[0]).t0 + 1)), timer = null, geo = null;
+
+  // ---- map
+  const mapBox = el("div", { class: "paper" });
+  const [w, e, s, n] = path.map.edges, MW = 560, MH = Math.round(MW * path.map.ratio);
+  const mx = (lon) => ((lon - w) / (e - w)) * MW, my = (lat) => ((n - lat) / (n - s)) * MH;
+  const map = sv("svg", { viewBox: `0 0 ${MW} ${MH}`, role: "img", "aria-label": `Map of flight plan ${p.name} version ${p.version}` });
+  map.append(sv("clipPath", { id: "fmapclip" }, sv("rect", { width: MW, height: MH })), sv("image", { href: path.map.file, width: MW, height: MH, preserveAspectRatio: "none" }));
+  const mg = sv("g", { "clip-path": "url(#fmapclip)" }); map.append(mg);
+  const at = (k) => path.waypoints[k];
+  const quiet = path.legs.map((l, i) => ({ ...l, i })).filter((l) => !l.flux && l.a !== l.b);
+  for (const l of quiet) { const [a, b] = [at(l.a), at(l.b)]; const far = l.kind === "transit" || l.t1 <= t0 || l.t0 >= t1;
+    mg.append(sv("line", { x1: mx(a[0]), y1: my(a[1]), x2: mx(b[0]), y2: my(b[1]), stroke: "#59636f", "stroke-width": 1.4, "stroke-dasharray": far ? "2 5" : "5 4" })); }
+  // a line flown several times is drawn side by side, one stroke a pass
+  const seen = {}, fluxG = {};
+  for (const l of flux) { const [a, b] = [at(l.a), at(l.b)], id = [l.a, l.b].sort().join("|"), k = (seen[id] = (seen[id] || 0) + 1) - 1, fl = l.a > l.b ? -1 : 1;
+    const x1 = mx(a[0]), y1 = my(a[1]), x2 = mx(b[0]), y2 = my(b[1]), L = Math.hypot(x2 - x1, y2 - y1) || 1, nx = (-(y2 - y1) / L) * fl * k * 6, ny = ((x2 - x1) / L) * fl * k * 6, r = res[l.i] || {};
+    const col = r.cat == null ? "#59636f" : WCAT[r.cat], along = 0.3 + Math.min(0.3, 25 / L) * k, lx = x1 + nx + (x2 - x1) * (fl > 0 ? along : 1 - along), ly = y1 + ny + (y2 - y1) * (fl > 0 ? along : 1 - along);
+    const g = sv("g", { style: "cursor:pointer" }, sv("line", { x1: x1 + nx, y1: y1 + ny, x2: x2 + nx, y2: y2 + ny, stroke: "#fff", "stroke-width": 6.5, "stroke-linecap": "round" }),
+      sv("line", { x1: x1 + nx, y1: y1 + ny, x2: x2 + nx, y2: y2 + ny, stroke: col, "stroke-width": 4, "stroke-linecap": "round" }));
+    const c = sv("g", { style: "cursor:pointer" }, sv("circle", { cx: lx, cy: ly, r: 9, fill: "#fff", stroke: col, "stroke-width": 1.8 }), sv("text", { x: lx, y: ly + 3.7, "text-anchor": "middle", "font-size": 10.5, "font-weight": 600, fill: INK }, String(l.n)));
+    for (const q of [g, c]) q.addEventListener("click", () => { stop(); show(first(l.i)); });
+    fluxG[l.i] = c; mg.append(g); }
+  Object.values(fluxG).forEach((c) => mg.append(c));
+  const placed = flux.map((l) => { const c = fluxG[l.i].querySelector("circle"); return [Number(c.getAttribute("cx")) - 9, Number(c.getAttribute("cy")) - 9, 18, 18]; });
+  const hit = (q) => q[0] < 2 || q[1] < 2 || q[0] + q[2] > MW - 2 || q[1] + q[3] > MH - 2 || placed.some((o) => q[0] < o[0] + o[2] && q[0] + q[2] > o[0] && q[1] < o[1] + o[3] && q[1] + q[3] > o[1]);
+  const lows = new Set(path.legs.filter((l) => l.kind === "low approach").map((l) => l.b)), ends = new Set(flux.flatMap((l) => [l.a, l.b]));
+  const names = Object.keys(path.waypoints).filter((k) => { const [lo, la] = at(k); return lo > w && lo < e && la > s && la < n; }).sort((a, b) => (ends.has(b) + lows.has(b) * 2) - (ends.has(a) + lows.has(a) * 2));
+  for (const k of names) { const x = mx(at(k)[0]), y = my(at(k)[1]); mg.append(lows.has(k) ? sv("rect", { x: x - 4.5, y: y - 4.5, width: 9, height: 9, fill: INK, stroke: "#fff", "stroke-width": 1.5 }) : sv("circle", { cx: x, cy: y, r: 4, fill: INK, stroke: "#fff", "stroke-width": 1.5 })); placed.push([x - 5, y - 5, 10, 10]); }
+  for (const k of names) { const x = mx(at(k)[0]), y = my(at(k)[1]), W = k.length * 7.3 + 4;
+    const spot = [[x + 7, y - 7], [x - 7 - W, y - 7], [x - W / 2, y - 21], [x - W / 2, y + 7], [x + 6, y - 19], [x + 6, y + 6], [x - W - 6, y - 19], [x - W - 6, y + 6]].find(([a, b]) => !hit([a, b, W, 14]));
+    if (!spot) continue;
+    placed.push([spot[0], spot[1], W, 14]);
+    mg.append(sv("text", { x: spot[0] + 2, y: spot[1] + 11, "font-size": 11.5, "font-weight": 600, fill: INK, stroke: "#fff", "stroke-width": 3, "paint-order": "stroke" }, k)); }
+  const wind = sv("g", {}, sv("line", { x1: 0, y1: -46, x2: 0, y2: -17, stroke: "#1f5fbf", "stroke-width": 3 }), sv("path", { d: "M-5.5,-19 L0,-9 L5.5,-19 Z", fill: "#1f5fbf" }));
+  const plane = sv("path", { d: "M0,-13 L2.4,-4 L13,3 L13,6 L2.4,3 L1.7,9 L5,12 L5,14 L0,12.6 L-5,14 L-5,12 L-1.7,9 L-2.4,3 L-13,6 L-13,3 L-2.4,-4 Z", fill: INK, stroke: "#fff", "stroke-width": 1.4 });
+  const craft = sv("g", { "pointer-events": "none" }, wind, plane); map.append(craft);
+  mapBox.append(map);
+
+  // ---- charts
+  const chart = el("div", { class: "paper" });
+  const first = (i) => Math.max(0, path.leg.findIndex((x) => x === i));
+  function draw() {
+    const W = Math.max(330, chart.clientWidth - 12), L = 62, R = 12, narrow = W < 560, x = (t) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
+    const wall = WALLS.find((q) => q.id === st.wall) || WALLS[0], g = sv("svg", { role: "img", "aria-label": "Forecast along the flight" });
+    const top = 58, H1 = narrow ? 190 : 230, gap = 26, panels = [];
+    let y0 = top;
+    // height panel: square-root height scale, so that the flux legs near the ground get room
+    const hy = (f) => y0 + H1 * (1 - Math.sqrt(Math.max(0, Math.min(f, F.top_ft)) / F.top_ft));
+    const cv = document.createElement("canvas"); cv.width = rec.wall.n; cv.height = rec.wall.rows;
+    const vals = rec.wall[wall.id], ctx = cv.getContext("2d"), im = ctx.createImageData(cv.width, cv.height), show1 = wall.id === "th" ? vals.map((v) => (v == null ? null : v - 273.15)) : vals;
+    const ok = show1.filter((v) => v != null), lo = wall.lo ?? Math.floor(Math.min(...ok) / 5) * 5, hi = wall.hi ?? Math.ceil(Math.max(...ok) / 5) * 5;
+    for (let r = 0; r < cv.height; r++) for (let c = 0; c < cv.width; c++) { const v = show1[r * cv.width + c], q = ((cv.height - 1 - r) * cv.width + c) * 4, inCloud = rec.wall.cloud[r * cv.width + c] === "1";
+      const k = v == null ? [255, 255, 255] : inCloud ? [116, 125, 138] : ramp(wall.stops, (v - lo) / (hi - lo)); im.data.set([...k, 255], q); }
+    ctx.putImageData(im, 0, 0);
+    g.append(sv("image", { href: cv.toDataURL(), x: L, y: y0, width: W - L - R, height: H1, preserveAspectRatio: "none" }));
+    const head = (y, txt) => g.append(sv("text", { x: L, y: y - 7, "font-size": 12, "font-weight": 600, fill: INK }, txt));
+    for (const v of [500, 1000, 2000, 5000, 10000]) g.append(sv("line", { x1: L, x2: W - R, y1: hy(v), y2: hy(v), stroke: "#1c2430", "stroke-opacity": 0.13 }), sv("text", { x: L - 6, y: hy(v) + 4, "text-anchor": "end", "font-size": 11, fill: INK2 }, v.toLocaleString("en-US")));
+    const line = (arr, fy, attrs) => { let dd = "", pen = false; arr.forEach((v, i) => { if (v == null) { pen = false; return; } dd += `${pen ? "L" : "M"}${x(path.t[i]).toFixed(1)},${fy(v).toFixed(1)}`; pen = true; }); return sv("path", { d: dd, fill: "none", ...attrs }); };
+    g.append(line(rec.pbl, hy, { stroke: "#fff", "stroke-width": 4 }), line(rec.pbl, hy, { stroke: "#b3261e", "stroke-width": 1.8, "stroke-dasharray": "6 4" }));
+    g.append(line(path.agl, hy, { stroke: "#fff", "stroke-width": 5, "stroke-linejoin": "round" }), line(path.agl, hy, { stroke: INK, "stroke-width": 2.4, "stroke-linejoin": "round" }));
+    rec.rain.forEach((v, i) => { if (v >= 0.1) g.append(sv("rect", { x: x(path.t[i]) - 1, y: y0 + H1 - 5, width: 2.5, height: 5, fill: "#1f6fd1" })); });
+    panels.push([y0, H1]);
+    y0 += H1 + gap;
+    // key of the height panel
+    const kw = 110, kx = W - R - kw, gid = "fg" + wall.id;
+    g.append(sv("defs", {}, sv("linearGradient", { id: gid }, wall.stops.map((c, i) => sv("stop", { offset: i / (wall.stops.length - 1), "stop-color": c })))));
+    const ky = y0 - 16;
+    g.append(sv("text", { x: kx - 34, y: ky + 9, "text-anchor": "end", "font-size": 11, fill: INK2 }, wall.unit), sv("text", { x: kx - 5, y: ky + 9, "text-anchor": "end", "font-size": 11, fill: INK2 }, String(lo)), sv("rect", { x: kx, y: ky, width: kw - 26, height: 10, fill: `url(#${gid})`, stroke: RULE }), sv("text", { x: W - R, y: ky + 9, "text-anchor": "end", "font-size": 11, fill: INK2 }, String(hi)));
+    y0 += 22;
+    // small panels
+    const plain = (title, h, a, b, ticks) => { const fy = (v) => y0 + h - ((v - a) / (b - a)) * h; head(y0, title);
+      for (const v of ticks) g.append(sv("line", { x1: L, x2: W - R, y1: fy(v), y2: fy(v), stroke: RULE }), sv("text", { x: L - 6, y: fy(v) + 4, "text-anchor": "end", "font-size": 11, fill: INK2 }, String(v))); panels.push([y0, h]); return fy; };
+    const lim = p.limits || [30, 60];
+    let h = 66, fy = plain(narrow ? "Angle of the wind to the flux line, °" : "Angle between the wind and the flux line, degrees", h, 0, 90, [0, 30, 60, 90]);
+    [[90 - lim[0], 90, "#dff1e2"], [90 - lim[1], 90 - lim[0], "#fdf1cc"], [0, 90 - lim[1], "#fae0dd"]].forEach(([a, b, c]) => g.append(sv("rect", { x: L, y: fy(b), width: W - L - R, height: fy(a) - fy(b), fill: c, "fill-opacity": 0.8 })));
+    const acr = path.t.map((t, i) => { const l = path.legs[path.leg[i]]; return l.flux && rec.wd[i] != null ? Math.abs((((rec.wd[i] - l.course + 90) % 180) + 180) % 180 - 90) : null; });
+    // one stroke per flux leg, so that two legs flown back to back do not join
+    for (const l of flux) g.append(line(acr.map((v, i) => (path.leg[i] === l.i ? v : null)), fy, { stroke: INK, "stroke-width": 2 }));
+    y0 += h + gap; h = 70;
+    const nice = (a, b) => { const by = b - a > 25 ? 10 : b - a > 9 ? 5 : b - a > 4 ? 2 : 1, out = []; for (let v = Math.ceil(a / by) * by; v <= b; v += by) out.push(v); return out; };
+    const top1 = Math.max(10, Math.ceil(Math.max(...rec.ws.filter((v) => v != null)) / 5) * 5);
+    fy = plain(narrow ? "Wind at the aircraft, m/s (north is up)" : "Wind speed at the aircraft, m/s, with arrows that point where it blows (north is up)", h, 0, top1 * 1.45, nice(0, top1));
+    g.append(line(rec.ws, fy, { stroke: "#1f5fbf", "stroke-width": 2 }));
+    const every = Math.max(1, Math.round((N * 26) / (W - L - R)));
+    for (let i = Math.floor(every / 2); i < N; i += every) if (rec.wd[i] != null) g.append(sv("path", { d: "M0,8 L0,-4 M-3.4,-2 L0,-8 L3.4,-2", transform: `translate(${x(path.t[i]).toFixed(1)},${y0 + 10}) rotate(${rec.wd[i] + 180})`, fill: "none", stroke: INK, "stroke-width": 1.4 }));
+    y0 += h + gap; h = 54;
+    const T = rec.temp.filter((v) => v != null), ta = Math.floor(Math.min(...T) / 5) * 5, tb = Math.max(ta + 10, Math.ceil(Math.max(...T) / 5) * 5);
+    fy = plain("Air temperature at the aircraft, °C", h, ta, tb, nice(ta, tb).filter((v, i, q) => q.length < 5 || i % 2 === 0));
+    g.append(line(rec.temp, fy, { stroke: "#1f5fbf", "stroke-width": 2 }));
+    y0 += h + gap;
+    if (rec.nh3) { const top2 = Math.max(2, Math.ceil(Math.max(...rec.nh3.filter((v) => v != null)))); fy = plain(narrow ? "Surface ammonia, ppb (GEOS-CF)" : "Ammonia at the surface under the aircraft, ppb (GEOS-CF)", h, 0, top2, nice(0, top2).filter((v, i, q) => q.length < 5 || i % 2 === 0)); g.append(line(rec.nh3, fy, { stroke: "#237039", "stroke-width": 2 })); y0 += h + gap; }
+    const bottom = y0 - gap;
+    // flux legs as numbered bands behind everything but the pictures, waypoints on top
+    const bands = sv("g", {});
+    for (const l of flux) { const a = x(Math.max(t0, l.t0)), b = x(Math.min(t1, l.t0 + l.move)); for (const [py, ph] of panels.slice(1)) bands.append(sv("rect", { x: a, y: py, width: Math.max(1, b - a), height: ph, fill: "#1c2430", "fill-opacity": 0.045 }));
+      const r = res[l.i] || {}; bands.append(sv("rect", { x: a + 1, y: top - 1, width: Math.max(1, b - a - 2), height: 5, fill: r.cat == null ? "#59636f" : WCAT[r.cat] }));
+      const cx = (a + b) / 2; bands.append(sv("circle", { cx, cy: top + 14, r: 8.5, fill: "#fff", stroke: r.cat == null ? "#59636f" : WCAT[r.cat], "stroke-width": 1.6 }), sv("text", { x: cx, y: top + 17.6, "text-anchor": "middle", "font-size": 10.5, "font-weight": 600, fill: INK }, String(l.n))); }
+    g.append(bands);
+    let lastX = -99;
+    path.legs.forEach((l, i) => { const tt = l.t0 + l.move; if (l.a === l.b || tt < t0 || tt > t1) return; const xx = x(tt); g.append(sv("line", { x1: xx, x2: xx, y1: top - 5, y2: top, stroke: INK2 }));
+      if (xx - lastX < 12.5) return; lastX = xx; g.append(sv("text", { x: 0, y: 0, "font-size": 10.5, fill: INK, transform: `translate(${(xx + 3).toFixed(1)},${top - 8}) rotate(-52)` }, l.b)); });
+    const stepM = (t1 - t0) / (W - L - R) * 74 > 30 ? 60 : 30;
+    for (let m = Math.ceil((off0 + t0) / stepM) * stepM; m <= off0 + t1; m += stepM) { const xx = x(m - off0); g.append(sv("line", { x1: xx, x2: xx, y1: bottom, y2: bottom + 5, stroke: INK2 }), sv("text", { x: Math.min(W - R - 16, xx), y: bottom + 18, "text-anchor": "middle", "font-size": 11, fill: INK2 }, clock(m - off0).replace(":00", ""))); }
+    const cl = sv("line", { y1: top, y2: bottom, stroke: INK, "stroke-width": 1.2 }), dot = sv("circle", { r: 5.5, fill: INK, stroke: "#fff", "stroke-width": 2 }); g.append(cl, dot);
+    const HT = bottom + 24; g.setAttribute("viewBox", `0 0 ${W} ${HT}`); g.style.height = HT + "px";
+    const lab = sv("g", {}, sv("text", { x: 11, y: top + H1 / 2, "font-size": 11, fill: INK2, transform: `rotate(-90 11 ${top + H1 / 2})`, "text-anchor": "middle" }, "Feet above ground (stretched scale)")); g.append(lab);
+    const move = (ev) => { const b = g.getBoundingClientRect(), t = t0 + (((ev.clientX - b.left) * (W / b.width) - L) / (W - L - R)) * (t1 - t0); stop(); show(Math.round((t - t0) / (path.t[1] - t0))); };
+    g.addEventListener("pointermove", (ev) => { if (ev.pointerType !== "touch") move(ev); }); g.addEventListener("pointerdown", move);
+    chart.replaceChildren(g);
+    geo = { x, cl, dot, hy: (f) => top + H1 * (1 - Math.sqrt(Math.max(0, Math.min(f, F.top_ft)) / F.top_ft)) };
+    show(cur);
+  }
+
+  // ---- what the cursor says
+  const readout = el("div", { class: "readout", "aria-live": "off" });
+  const range = el("input", { type: "range", min: "0", max: String(N - 1), step: "1", value: String(cur), "aria-label": "Time along the flight" });
+  const play = el("button", { class: "btn", type: "button" }, "Play");
+  const stop = () => { clearInterval(timer); timer = null; play.textContent = "Play"; };
+  play.addEventListener("click", () => { if (timer) return stop(); play.textContent = "Pause"; if (cur >= N - 1) cur = 0; timer = setInterval(() => { if (!map.isConnected || cur >= N - 1) return stop(); show(cur + 1); }, 90); });
+  range.addEventListener("input", () => { stop(); show(Number(range.value)); });
+  const legRows = {};
+  function show(i) {
+    cur = Math.max(0, Math.min(N - 1, i));
+    const li = path.leg[cur], l = path.legs[li], r = res[li] || {};
+    craft.setAttribute("transform", `translate(${mx(path.lon[cur]).toFixed(1)},${my(path.lat[cur]).toFixed(1)})`);
+    plane.setAttribute("transform", `rotate(${path.course[cur]})`);
+    wind.setAttribute("transform", `rotate(${rec.wd[cur] ?? 0})`); wind.setAttribute("visibility", rec.wd[cur] == null ? "hidden" : "visible");
+    range.value = String(cur);
+    if (geo) { const xx = geo.x(path.t[cur]); geo.cl.setAttribute("x1", xx); geo.cl.setAttribute("x2", xx); geo.dot.setAttribute("cx", xx); geo.dot.setAttribute("cy", geo.hy(path.agl[cur])); }
+    for (const [k, tr] of Object.entries(legRows)) tr.classList.toggle("on", Number(k) === li);
+    const item = (a, b) => el("div", {}, el("span", {}, a), b);
+    const pct = rec.pbl[cur] ? Math.round((path.agl[cur] / rec.pbl[cur]) * 100) : null;
+    readout.replaceChildren(el("div", { class: "wide" }, el("b", {}, `${clock(path.t[cur])} ${tz}`), ` · ${num[li] ? `flux leg ${num[li]}, ` : ""}${legName(l)}${num[li] ? "" : l.a === l.b ? "" : ` (${l.kind})`}`),
+      item("Height above ground", ft(Math.round(path.agl[cur] / 10) * 10)), item("Boundary layer top", rec.pbl[cur] == null ? "–" : `${roundFt(rec.pbl[cur])}`), item("Position in it", pct == null ? "–" : pct > 100 ? "above it" : `${pct}% of its depth`),
+      item("Wind", rec.ws[cur] == null ? "–" : `${f1(rec.ws[cur])} m/s from ${compass(rec.wd[cur])}`), item("Angle to the line", l.flux && r.angle != null ? `${r.angle}° (leg mean)` : "–"),
+      item("Temp., humidity", `${f1(rec.temp[cur])} °C, ${r0(rec.rh[cur])}%`), item("Ceiling below", rec.ceil[cur] == null ? "none" : roundFt(rec.ceil[cur])), item("In cloud", rec.cloud[cur] ? "yes" : "no"), rec.nh3 ? item("Surface ammonia", rec.nh3[cur] == null ? "–" : `${f1(rec.nh3[cur])} ppb`) : "");
+  }
+
+  // ---- legs
+  const rows = path.legs.map((l, i) => { const r = res[i]; if (!r) return null;
+    const alt = l.ref === "sea" ? `${l.alt.toLocaleString("en-US")} ft above sea level` : l.from_alt !== l.alt && !l.flux ? `to ${ft(l.alt)}` : ft(l.alt);
+    const tr = el("tr", { class: l.flux ? "flux" : "quiet", onclick: () => { stop(); show(first(i)); } }, el("td", {}, l.flux ? el("b", {}, String(num[i])) : ""), el("td", {}, l.a === l.b ? `${l.a}: ${l.kind}` : `${l.a} to ${l.b}` + (l.flux ? "" : `, ${l.kind}`)), el("td", { style: "white-space:nowrap" }, `${clock(l.t0).replace(/ [ap]m$/, "")} to ${clock(l.t1)}`), el("td", {}, alt),
+      el("td", {}, r.ws == null ? "–" : `${f1(r.ws)} m/s from ${compass(r.wd)}`), el("td", {}, r.angle == null ? "" : el("span", { class: "pill s" + r.cat }, `${r.angle}°` + (r.ws < 2 ? ", light wind" : ""))), el("td", {}, roundFt(r.pbl)), el("td", {}, r.rel == null ? "–" : r.rel > 100 ? "above it" : `${r.rel}%`), el("td", {}, [r.cloud >= 5 ? `in cloud ${r.cloud}% of the time` : null, r.rain >= 0.1 ? `precipitation up to ${r.rain} mm/h` : null].filter(Boolean).join(", ") || "clear"));
+    legRows[i] = tr; return tr; });
+  const walls = el("div", { class: "row" }, seg(WALLS.map((q) => ({ id: q.id, name: q.name })), (WALLS.find((q) => q.id === st.wall) || WALLS[0]).id, (v) => { st.wall = v; save(); for (const b of walls.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.textContent === WALLS.find((q) => q.id === v).name)); draw(); }, "Shading of the height panel"), el("span", { class: "sub" }, "shading of the height panel"));
+  const key = el("div", { class: "key" }, el("span", {}, el("i", { style: "background:#1c2430;height:3px;vertical-align:3px" }), "aircraft"), el("span", {}, el("i", { style: "background:repeating-linear-gradient(90deg,#b3261e 0 4px,transparent 4px 7px);height:3px;vertical-align:3px" }), "top of the boundary layer"), el("span", {}, el("i", { style: "background:#747d8a" }), "cloud"),
+    el("span", {}, el("i", { style: "background:#1f6fd1" }), "precipitation at the ground"), el("span", {}, "numbered bars: flux legs, colored by wind direction"));
+  requestAnimationFrame(() => { draw(); let wide = chart.clientWidth; new ResizeObserver(() => { if (Math.abs(chart.clientWidth - wide) > 4) { wide = chart.clientWidth; draw(); } }).observe(chart); });
+  return [walls, el("div", { class: "row player", style: "margin:10px 0;flex-direction:row" }, play, range), readout,
+    el("div", { class: "flight", style: "margin-top:12px" }, el("div", { class: "side" }, mapBox, el("p", { class: "sub", style: "margin-top:6px" }, "Numbered lines are the flux legs in the order they are flown. Squares are low approaches. The blue arrow is the wind at the aircraft.")), el("div", {}, chart, key)),
+    el("div", { class: "scroll", style: "margin-top:12px" }, el("table", { class: "plain", style: "min-width:900px" }, el("thead", {}, el("tr", {}, ["Flux leg", "From and to", "Time", "Height above ground", "Wind at the aircraft", "Angle to the line", "Boundary layer", "Height, % of it", "Cloud and precipitation"].map((q) => el("th", {}, q)))), el("tbody", {}, rows)))];
+}
+function areaCard(d) {
+  if (!d.areas.find((t) => t.key === st.area)) st.area = d.areas[0].key;
+  const t = d.areas.find((x) => x.key === st.area);
   const rows = d.days.map((day) => {
     const c = (d.table[t.key] || {})[String(day.day)];
     if (!c) return null;
     const pill = (cat, txt) => el("span", { class: "pill " + (cat == null ? "sn" : "s" + cat + (c.coarse ? " soft" : "")) }, txt);
-    return el("tr", {}, el("td", {}, `Day ${day.day} · ${day.label}`), el("td", {}, pill(c.P.cat, r0(c.P.share) + "%")), el("td", {}, c.C.cu ? el("span", { class: "pill scu" }, "Cu") : pill(c.C.cat, r0(c.C.lcc) + "%")),
+    return el("tr", {}, el("td", { style: "white-space:nowrap" }, `Day ${day.day} · ${day.label}`), el("td", {}, pill(c.P.cat, r0(c.P.share) + "%")), el("td", {}, c.C.cu ? el("span", { class: "pill scu" }, "Cu") : pill(c.C.cat, r0(c.C.lcc) + "%")),
       el("td", {}, pill(c.W.cat, `${f1(c.W.ws)} m/s ${compass(c.W.wd)}`)), el("td", {}, r0(c.W.turn) + "°"), el("td", {}, r0(c.hpbl)), el("td", {}, f1(c.T.tmax)), el("td", {}, c.S.cat != null ? pill(c.S.cat, c.S.label) : (c.S.label || "–")), el("td", {}, c.models.map((m) => MODEL[m] || m).join(", ")));
   });
-  return [el("section", { class: "card" },
-    el("h2", {}, `${t.name}: hour by hour`),
-    el("div", { class: "row" }, seg(d.targets.map((x) => ({ id: x.key, name: x.key })), t.key, (v) => { st.target = v; save(); render(); }, "Target"), el("span", { class: "sub" }, t.note + ". The box is a placeholder until the flight plans arrive.")),
+  return el("section", { class: "card" },
+    el("h2", {}, `Average over the flight area, hour by hour: ${t.name}`),
+    el("div", { class: "row" }, seg(d.areas.map((x) => ({ id: x.key, name: x.key })), t.key, (v) => { st.area = v; save(); render(); }, "Flight area"), el("span", { class: "sub" }, t.note + (d.key === "midwest" ? ". The box is a placeholder until the flight plans arrive." : ".")),
     figure(fig(`meteogram_${t.key}`)),
-    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Day", "Precip, % of box", "Low cloud", "Wind", "Turning", "PBL, m", "Max temp, °C", "Soil", "Models"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))))];
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Day", "Precip, % of box", "Low cloud", "Wind", "Turning", "PBL, m", "Max temp, °C", "Soil", "Models"].map((h) => el("th", {}, h)))), el("tbody", {}, rows)))));
 }
 // flight categories use the colours of US aviation charts, not the stoplight colours
 const FC = { VFR: "#2e9e44", MVFR: "#2f6fde", IFR: "#d8433b", LIFR: "#c026d3" };
@@ -732,8 +989,8 @@ function now() {
   if (!c) return [el("section", { class: "card" }, el("h2", {}, "Current conditions"),
     el("p", { class: "sub" }, "Not built for this run. Add the step: python -m farmflux.current out/<run>"))];
   const out = [];
-  const rows = d.targets.map((t) => {
-    const x = (c.targets || {})[t.key];
+  const rows = d.areas.map((t) => {
+    const x = (c.areas || {})[t.key];
     if (!x || !x.n) return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), el("td", { colspan: "7" }, "no reporting station in the box"));
     return el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name), el("td", {}, fcPill(x.worst)), el("td", {}, String(x.n)),
       ...["VFR", "MVFR", "IFR", "LIFR"].map((k) => el("td", {}, String(x.counts[k] || 0))),
@@ -746,19 +1003,19 @@ function now() {
       "Flight category comes from each station's ceiling and visibility: " + Object.entries(cur.rules).map(([k, v]) => `${k} ${v}`).join("; ") + "." +
       ((c.missing_states || []).length ? ` No data arrived from ${c.missing_states.join(", ")}.` : "")),
     figure(fig("now")),
-    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Target box", "Lowest category", "Stations", "VFR", "MVFR", "IFR", "LIFR", "Lowest ceiling", "Lowest visibility"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
+    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Flight area", "Lowest category", "Stations", "VFR", "MVFR", "IFR", "LIFR", "Lowest ceiling", "Lowest visibility"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))),
     (c.airports || []).length ? el("dl", {}, c.airports.map((a) => el("div", {}, el("dt", {}, `${a.id} at ${a.time}`), el("dd", {}, fcPill(a.cat), " " + a.text.replace(/^[A-Z]+, /, ""), a.metar ? el("div", { class: "sub", style: "font-family:ui-monospace,monospace;font-size:12px" }, a.metar) : null)))) : null));
   if (fig("satloop")) out.push(el("section", { class: "card" }, el("h2", {}, fig("satloop").title),
     el("p", { class: "sub" }, `${c.satellite} images ${c.frame_step_min || 60} minutes apart, true colour by day and infrared at night. ` +
       ((c.frames || []).length > 1 ? "Play the loop or drag the slider. Every frame is also laid out below, oldest at top left." : "Oldest at left.")),
     satPlayer(c), figure(fig("satloop"))));
   if (ice && ice.now && fig("icing_now")) {
-    const irows = d.targets.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
-      ...(ice.now.targets[t.key] || []).map((r) => el("td", {}, r.prob == null ? "below ground" : r.prob < 5 ? "none" : `${r0(r.prob)}%` + (r.severity && r.severity !== "none" ? `, ${r.severity}` : "")))));
+    const irows = d.areas.map((t) => el("tr", {}, el("td", {}, el("b", {}, t.key), " " + t.name),
+      ...(ice.now.areas[t.key] || []).map((r) => el("td", {}, r.prob == null ? "below ground" : r.prob < 5 ? "none" : `${r0(r.prob)}%` + (r.severity && r.severity !== "none" ? `, ${r.severity}` : "")))));
     out.push(el("section", { class: "card" }, el("h2", {}, fig("icing_now").title),
       el("p", { class: "sub" }, "NOAA's operational in-flight icing forecast: the highest chance of icing in each altitude layer, hatched where moderate or severe icing is forecast. Altitudes are above sea level. The table gives the highest chance anywhere in each box and the worst severity there."),
       figure(fig("icing_now")),
-      el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Target box", ...B.icing.layers].map((h) => el("th", {}, h)))), el("tbody", {}, irows)))));
+      el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Flight area", ...B.icing.layers].map((h) => el("th", {}, h)))), el("tbody", {}, irows)))));
   }
   return out;
 }
@@ -826,12 +1083,12 @@ function method() {
   const rule = [
     ["P", `Share of the box with ${th.wet_mm} mm of precipitation or ${th.refl_dbz} dBZ of radar echo`, `under ${th.p_green_max}%`, `${th.p_green_max} to ${th.p_red_min}%, or an SPC thunderstorm area`, `${th.p_red_min}% or more, or SPC slight risk and above`],
     ["C", "Low cloud cover and ceiling height above ground", `low cloud under ${th.c_green_lowcloud}%, or ceilings below ${th.ceil_mid_ft} ft over less than ${th.c_green_share}%`, "in between", `ceilings below ${th.ceil_low_ft} ft over ${th.c_red_share}% or more`],
-    ["W", "Boundary-layer mean wind and its change in direction", `${th.w_min_green} to ${th.w_max_green} m/s and turning ${th.turn_green}° or less`, `${th.w_min_yellow} to ${th.w_min_green} or ${th.w_max_green} to ${th.w_max_yellow} m/s, or turning up to ${th.turn_yellow}°`, `outside that range, turning over ${th.turn_yellow}°, or gusts of ${th.gust_red} m/s`],
+    ["W", "Direction of the boundary-layer mean wind, hour by hour, against the best direction for the flux lines of the area", "on average within 30° of the best direction", "30 to 60° off, or a mean speed under " + th.w_light + " m/s, when the direction means little", "more than 60° off, which is close to along the lines"],
     ["T", "Afternoon maximum 2 m temperature", "a number only, no judgement", "", ""],
     ["S", `Soil temperature and water near 5 cm, and the precipitation before 1 pm on the day: measured from ${th.s_precip_lookback_h} h before 1 pm on Day 1 up to the model run, forecast after it`, `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more, or ${th.recent_rain_mm} mm or more of that precipitation`, `dry: soil water under ${th.s_dry} and less than ${th.recent_rain_mm} mm of that precipitation`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   return [el("section", { class: "card" }, el("h2", {}, "How the draft table is made"),
-    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. Target boxes are placeholders. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. Its precipitation is what NOAA's radar and gauge analysis (MRMS) measured before the model run, starting " + th.s_precip_lookback_h + " hours before 1 pm on Day 1, plus everything the model forecasts from the run to 1 pm on the day. The period therefore grows by a day from one forecast day to the next. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
+    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. The Midwest areas are placeholders until their flight plans arrive. The best wind direction of an area is the one that crosses the flux lines of its flight plan at a right angle, all lines taken together by length, unless a flight scientist sets another. The limits can differ from area to area. Wind speed, gusts and turning are shown as numbers without a judgement. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. Its precipitation is what NOAA's radar and gauge analysis (MRMS) measured before the model run, starting " + th.s_precip_lookback_h + " hours before 1 pm on Day 1, plus everything the model forecasts from the run to 1 pm on the day. The period therefore grows by a day from one forecast day to the next. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Column", "Measured in the flight window", "Favorable", "Marginal", "Unfavorable"].map((h) => el("th", {}, h)))), el("tbody", {}, rule.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))))))),
   el("section", { class: "card" }, el("h2", {}, "Model runs on this page"),
     el("p", { class: "sub" }, "Day 1 combines HRRR and RRFS with REFS ensemble probabilities. Days 2 and 3 use RRFS. Days 4 and 5 use the vote of the global models."),
@@ -843,7 +1100,7 @@ function render() {
   for (const a of document.querySelectorAll("#tabs a")) a.getAttribute("href") === "#" + v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   $("#stamp").textContent = `${B.cycle_label} model runs · built ${B.generated.replace("T", " ").replace("Z", " UTC")}`;
   const ds = $("#domseg"); ds.replaceChildren(...Object.values(B.domains).map((d) => el("button", { type: "button", "aria-pressed": String(d.key === dom().key), onclick: () => { st.dom = d.key; st.cell = null; save(); render(); } }, d.name)));
-  $("#main").replaceChildren(...({ overview, now, maps, chemistry, trajectories, targets, outlook, links, method })[v]().filter(Boolean));
+  $("#main").replaceChildren(...({ overview, now, maps, chemistry, trajectories, flights, outlook, links, method })[v]().filter(Boolean));
 }
 addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 addEventListener("keydown", (e) => {

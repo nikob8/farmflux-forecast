@@ -11,12 +11,13 @@ import json
 import sys
 import time
 import warnings
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 
-from . import fetch, mrms, products, stats, style
+from . import fetch, flightplan, mrms, products, stats, style
 from .config import BRIEF_DOMAINS, CONUS, FLIGHT_WINDOW, N_DAYS, PANEL_HOURS, TH, UTC, Domain, day_date, \
     fmt_local, panel_times, window_times
 from .cube import Run
@@ -135,7 +136,7 @@ def fetch_external(cycle, out: Path) -> dict:
 
 
 # ------------------------------------------------------------------- domain
-def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
+def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict, rules: dict) -> dict:
     d_out = out / dom.key
     d_out.mkdir(parents=True, exist_ok=True)
     hrrr, rrfs = _try_run("hrrr", cycle, dom), _try_run("rrfs", cycle, dom)
@@ -145,8 +146,9 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
     ifs, aifs, aigfs = _lagging(man, dom)
 
     info = {"key": dom.key, "name": dom.name, "tz": dom.tz,
-            "targets": [{"key": t.key, "name": t.name, "note": t.note, "priority": t.priority, "box": t.box}
-                        for t in dom.targets],
+            "areas": [{"key": t.key, "name": t.name, "note": t.note, "priority": t.priority, "box": t.box,
+                       "circle": t.circle, "wind": asdict(rules[t.key]) if t.key in rules else None}
+                        for t in dom.areas],
             "days": [], "figures": [], "table": {}}
 
     # ---- what fell before the model run (the models only know the precipitation after their start).
@@ -171,22 +173,22 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
 
     # ---- draft table
     cells = {}
-    for t in dom.targets:
+    for t in dom.areas:
         info["table"][t.key] = {}
         for day in range(1, N_DAYS + 1):
             models, coarse = [], False
             win = window_times(cycle, dom, day)
             fine = [r for r in (hrrr, rrfs) if r is not None and r.has(win[-1]) and r.has(win[0])]
             if fine:
-                models = [stats.day_numbers(r, t, cycle, day) for r in fine]
+                models = [stats.day_numbers(r, t, cycle, day, rule=rules.get(t.key)) for r in fine]
             else:
                 coarse = True
                 for r in (gfs, ifs, aifs, aigfs):
                     if r is None:
                         continue
-                    n = stats.day_numbers(r, t, cycle, day, coarse=True)
+                    n = stats.day_numbers(r, t, cycle, day, coarse=True, rule=rules.get(t.key))
                     if n and r.key == "aigfs":       # 10 m wind only: keep it out of the wind vote
-                        for k in ("ws", "ws_min", "ws_max", "turn", "wd", "wlevel"):
+                        for k in ("ws", "ws_min", "ws_max", "turn", "wd", "off", "wlevel"):
                             n.pop(k, None)
                     models.append(n)
             models = [m for m in models if m]
@@ -195,7 +197,7 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
             rn = stats.refs_numbers(refs, eas, t, cycle, day) if (refs is not None and not coarse) else None
             spc = stats.spc_category(ext.get("spc"), t, day)
             obs, obs_num, obs_hours = observed(day, coarse)
-            cell = stats.build_cell(models, coarse, rn, spc, obs_num.get(t.key))
+            cell = stats.build_cell(models, coarse, rn, spc, obs_num.get(t.key), rules.get(t.key))
             lb = stats.lookback(cycle, dom, day, coarse)
             rec = {"hours": obs_hours, "fcst_hours": lb["fcst_hours"], "from_label": fmt_local(dom, lb["start"]),
                    "to_label": fmt_local(dom, lb["end"]), "fcst_from_label": fmt_local(dom, lb["fcst_from"])}
@@ -230,9 +232,9 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
     avail = [d for d in (1, 2, 3) if comp_run[d] is not None and comp_run[d].has(window_times(cycle, dom, d)[-1])]
 
     if avail:
-        add("flyable", "Overview", "Hours that meet the draft flight criteria", "RRFS",
+        add("flyable", "Overview", "Dry hours without a low ceiling", "RRFS",
             products.flyable(comp_run, cycle, d_out / "flyable.png", days=avail),
-            "Dry, no ceiling below 5,000 ft, boundary-layer wind from 2 to 10 m/s.")
+            "Hours of the flight window with no precipitation and no ceiling below 5,000 ft. Wind is not counted here.")
     for day in (1, 2, 3):
         run = day_run[day]
         if run is None or not run.has(panel_times(cycle, dom, day)[-1]):
@@ -278,15 +280,15 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict) -> dict:
                 measured + f"Fourth map: everything the model forecasts from the start of the model run to {end_at} ({lb['fcst_hours']} hours). "
                 "The soil rule adds the two. Amounts are rain plus the water in snow.")
 
-    # ---- target time series
+    # ---- area time series
     times = [cycle + timedelta(hours=h) for h in range(1, 85)]
-    for t in dom.targets:
+    for t in dom.areas:
         ser = {}
         for r in (rrfs, hrrr):
             if r is not None:
                 ser[r.key] = stats.series(r, t, times)
-        p = products.meteogram(t, dom, cycle, ser, d_out / f"meteogram_{t.key}.png")
-        add(f"meteogram_{t.key}", "Targets", f"{t.name}: three-day time series", "RRFS and HRRR", p, t.note)
+        p = products.meteogram(t, dom, cycle, ser, d_out / f"meteogram_{t.key}.png", rule=rules.get(t.key))
+        add(f"meteogram_{t.key}", "Flights", f"{t.name}: three-day time series", "RRFS and HRRR", p, t.note)
         if "rrfs" in ser and not ser["rrfs"].empty:
             df = ser["rrfs"].drop(columns=["wlevel"], errors="ignore").round(2)
             df.index = [i.strftime("%Y-%m-%dT%H:%MZ") for i in df.index]
@@ -309,8 +311,10 @@ def build(cycle: datetime, out: Path) -> dict:
         "external": ext["images"],
         "domains": {},
     }
+    rules = flightplan.wind_rules()
+    print("wind directions:", ", ".join(f"{k} {r.best[0]:.0f}/{r.best[-1]:.0f}" for k, r in rules.items()) or "none set")
     for dom in BRIEF_DOMAINS:
-        brief["domains"][dom.key] = build_domain(dom, cycle, out, man, ext)
+        brief["domains"][dom.key] = build_domain(dom, cycle, out, man, ext, rules)
         print("built", dom.key, len(brief["domains"][dom.key]["figures"]), "figures", flush=True)
 
     # extended outlook: physics and AI global models side by side

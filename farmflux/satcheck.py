@@ -44,7 +44,7 @@ from urllib.parse import urlencode
 import numpy as np
 
 from . import fetch
-from .config import BRIEF_DOMAINS, UTC, Domain, fmt_local
+from .config import CHEM_DOMAINS, UTC, Domain, fmt_local
 
 BOX = (-127.0, -84.0, 26.0, 51.0)               # west, east, south, north: both regions
 SAT_DIR = fetch.DATA / "satcheck"
@@ -88,7 +88,7 @@ KINDS = {
              "unit": "Formaldehyde column, 10¹⁵ molecules per cm²"},
 }
 NO_DATA = "#c3c9d1"
-MIN_COVER = 30.0                                 # % of a target box a satellite must see for its mean to be shown
+MIN_COVER = 30.0                                 # % of a flight area a satellite must see for its mean to be shown
 
 
 # --------------------------------------------------------------- common grid
@@ -347,6 +347,7 @@ def _cf_axis(url: str) -> tuple[datetime, int]:
 
 
 CF_WAITS = (60, 120, 240, 300)  # seconds between tries when NASA's server does not answer (it has stayed silent for 15 minutes)
+CF_PATIENCE = 15 * 60           # no new try once this many seconds have gone: a hanging server makes one try last 6 minutes
 _cf = {"failed": False, "gave_up": False}
 
 
@@ -356,9 +357,13 @@ def geoscf_patient(when: datetime, folder: Path, waits: tuple = CF_WAITS, sleep=
     NASA's server sometimes shuts a build machine out for a few minutes. A column that neither the
     forecast nor the analysis holds is not a failure and is not asked for again. Once every try has
     failed, later calls in the same run ask only once."""
+    start = time.monotonic()
     cf = _try(geoscf, when, folder)
     for wait in (() if _cf["gave_up"] else waits):
         if cf is not None or not _cf["failed"]:
+            break
+        if time.monotonic() - start + wait > CF_PATIENCE:
+            print(f"satcheck: GEOS-CF did not answer for {(time.monotonic() - start) / 60:.0f} minutes, going on without it", flush=True)
             break
         print(f"satcheck: GEOS-CF did not answer; asking again in {wait:g} s", flush=True)
         sleep(wait)
@@ -561,13 +566,13 @@ def fetch_cams(day: datetime) -> Path | None:
     for tag, request in jobs:
         if not request["variable"]:
             continue
-        target = folder / f"cams_{tag}.zip"
+        dest = folder / f"cams_{tag}.zip"
         print(f"Requesting {tag}: {request['variable']}")
-        client.retrieve(C.DATASET, request, str(target))
-        with zipfile.ZipFile(target) as z:
+        client.retrieve(C.DATASET, request, str(dest))
+        with zipfile.ZipFile(dest) as z:
             for name in z.namelist():
                 (folder / f"cams_{tag}_{Path(name).name}").write_bytes(z.read(name))
-        target.unlink()
+        dest.unlink()
     for p in sorted(folder.glob("cams_*.nc")):
         d = _nc(p)
         print(f"{p.name}: {len(d['times'])} times, {len(d['lat'])} x {len(d['lon'])} points"
@@ -705,8 +710,8 @@ def _clock(dom: Domain, t: datetime, step: int = 5) -> str:
     return fmt_local(dom, t, with_day=False)
 
 
-def _box_stats(cells: Cells, target, data, seen=None) -> dict:
-    w, e, s, n = target.box
+def _box_stats(cells: Cells, area, data, seen=None) -> dict:
+    w, e, s, n = area.box
     lo, la = np.meshgrid(cells.lon, cells.lat)
     m = (lo >= w) & (lo <= e) & (la >= s) & (la <= n)
     if data is None or not m.any():
@@ -725,12 +730,12 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
     folder = SAT_DIR / f"{day:%Y%m%d}"
     brief_file = out / "brief.json"
     brief = json.loads(brief_file.read_text())
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if not f["id"].startswith("sat_")]
     block = {"day": f"{day:%Y-%m-%d}", "label": f"{day:%a} {day.day} {day:%b}", "min_cover": MIN_COVER,
              "kinds": {k: {"word": v["word"], "name": v["name"], "res": v["res"]} for k, v in KINDS.items()},
-             "domains": {d.key: {"kinds": {}} for d in BRIEF_DOMAINS}}
+             "domains": {d.key: {"kinds": {}} for d in CHEM_DOMAINS}}
 
     cells = {k: Cells(v["res"]) for k, v in KINDS.items()}
     trop, slices = {}, {}
@@ -749,7 +754,7 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
         print(f"satcheck {kind}: TROPOMI " + (f"{int(got['used'])} of {int(got['candidates'])} granules used" if got else "no data")
               + f", TEMPO {len(slices[kind])} scans on {block['label']}", flush=True)
 
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         # when the pass crossed this region: from the NO2 pixels, else the nominal time
         when, seen_by, seen = nominal_pass(dom, day), "nominal", []
@@ -807,12 +812,12 @@ def build(out: Path, day: datetime | None = None, now: datetime | None = None) -
                                     "source": "; ".join(src), "note": "Where a satellite panel is grey it has no usable measurement.",
                                     "file": f"{dom.key}/{p.name}"})
             rows = {}
-            for t in dom.targets:
+            for t in dom.areas:
                 a, b = _box_stats(c, t, te["mean"] if te is not None else None, te_seen), _box_stats(c, t, tr, tr_seen)
                 rows[t.key] = {"tempo": a["mean"], "tempo_cover": a["cover"], "tropomi": b["mean"], "tropomi_cover": b["cover"],
                                "geoscf": _box_stats(c, t, cf_c)["mean"], "cams": _box_stats(c, t, ca_c)["mean"]}
             rec["kinds"][kind] = {"tempo_scan": _clock(dom, te_start, 1) if te is not None else None,
-                                  "tropomi": tr is not None, "targets": rows}
+                                  "tropomi": tr is not None, "areas": rows}
         block["domains"][dom.key] = rec
         print(f"satcheck {dom.key}: pass {rec['pass']} ({seen_by}), GEOS-CF {'yes' if cf else 'no'}, CAMS {'yes' if ca else 'no'}", flush=True)
     brief["satcheck"] = block

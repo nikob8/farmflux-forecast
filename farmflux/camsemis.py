@@ -253,12 +253,12 @@ def fetch(year: int, month: int, root: Path | None = None, keep_raw: bool = Fals
             print(f"\nRequesting {tag}: {r['request']}")
             raw = out.parent / f"raw_{tag}"
             raw.mkdir(exist_ok=True)
-            target = raw / "download.zip"
-            client.retrieve(DATASET, r["request"], str(target))
-            print(f"   downloaded {target.stat().st_size / 1e6:.1f} MB")
+            archive = raw / "download.zip"
+            client.retrieve(DATASET, r["request"], str(archive))
+            print(f"   downloaded {archive.stat().st_size / 1e6:.1f} MB")
             files = []
-            if zipfile.is_zipfile(target):
-                with zipfile.ZipFile(target) as z:
+            if zipfile.is_zipfile(archive):
+                with zipfile.ZipFile(archive) as z:
                     for name in z.namelist():
                         print(f"   in the zip: {name}  {z.getinfo(name).file_size / 1e6:.1f} MB")
                         if name.endswith((".nc", ".nc4")):
@@ -267,7 +267,7 @@ def fetch(year: int, month: int, root: Path | None = None, keep_raw: bool = Fals
                             files.append(dest)
             else:
                 dest = raw / "download.nc"
-                target.rename(dest)
+                archive.rename(dest)
                 files.append(dest)
             got = None
             for f in files:

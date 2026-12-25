@@ -13,7 +13,7 @@ from scipy.ndimage import gaussian_filter
 
 from . import maps as M
 from . import style as S
-from .config import FLIGHT_WINDOW, TH, UTC, Domain, Target, day_date, fmt_local, local_to_utc, panel_times, \
+from .config import FLIGHT_WINDOW, TH, UTC, Area, Domain, WindRule, day_date, fmt_local, local_to_utc, panel_times, \
     window_times
 from .cube import Run
 
@@ -111,25 +111,20 @@ def _window_stack(run: Run, cycle, day):
 
 
 def flyable_hours(run: Run, cycle, day):
-    """Hours in the flight window that are dry, free of low ceilings and have usable wind."""
+    """Hours in the flight window that are dry and free of low ceilings."""
     times = _window_stack(run, cycle, day)
     if len(times) < 5:
         return None, None
     n = np.zeros(run.lat.shape, "f4")
-    limit = {"rain": np.zeros(run.lat.shape, "i2"), "cloud": np.zeros(run.lat.shape, "i2"),
-             "wind": np.zeros(run.lat.shape, "i2")}
+    limit = {"rain": np.zeros(run.lat.shape, "i2"), "cloud": np.zeros(run.lat.shape, "i2")}
     for t in times:
         pr, rf = run.get("apcp1h", t), run.get("refc", t)
         dry = (pr < TH.wet_mm) & (rf < TH.refl_dbz)
         c = run.get("ceil_ft", t)
         clear = ~(np.nan_to_num(c, nan=1e6) < TH.ceil_mid_ft)
-        u, v, _ = run.wind(t)
-        ws = np.hypot(u, v)
-        windy = (ws >= TH.w_min_green) & (ws <= TH.w_max_green)
-        n += (dry & clear & windy)
+        n += (dry & clear)
         limit["rain"] += ~dry
         limit["cloud"] += ~clear
-        limit["wind"] += ~windy
     return n, limit
 
 
@@ -145,14 +140,12 @@ def flyable(run_for_day: dict, cycle, out: Path, days=(1, 2, 3)):
             half = len(_window_stack(run, cycle, day)) / 2
             M.outline(ax, run, limit["cloud"], half, "#7a3fa0", lw=1.1, sigma=4)
             M.outline(ax, run, limit["rain"], half, "#1f6fd1", lw=1.1, sigma=4)
-            M.outline(ax, run, limit["wind"], half, "#b5651d", lw=1.1, sigma=4, ls=(0, (3, 2)))
         M.tag(ax, _daytag(dom, cycle, day), run.label if n is not None else "no data")
     h0, h1 = FLIGHT_WINDOW
     L.bar(0.012, 0.30, S.HOURS_CMAP, S.HOURS_NORM,
-          f"Hours from {h0}:00 to {h1}:00 local that meet all three draft criteria",
+          f"Hours from {h0}:00 to {h1}:00 local that are dry with no ceiling below 5,000 ft",
           ticks=[1, 2, 3, 4, 5, 6, 7])
-    L.key(0.40, 0.6, [("line", "#1f6fd1", "precipitation"), ("line", "#7a3fa0", "ceiling below 5,000 ft"),
-                      ("dash", "#b5651d", "wind outside 2 to 10 m/s")],
+    L.key(0.40, 0.6, [("line", "#1f6fd1", "precipitation"), ("line", "#7a3fa0", "ceiling below 5,000 ft")],
           title="Outlines enclose where each limit applies for more than half the window")
     return M.save(L.fig, out)
 
@@ -181,7 +174,7 @@ def steady(run_for_day: dict, cycle, out: Path, days=(1, 2, 3)):
                     turn = np.maximum(turn, np.minimum(d, 2 * np.pi - d))
             turn = np.rad2deg(turn)
             M.fill(ax, run, turn, S.TURN_CMAP, S.TURN_NORM)
-            M.hatch(ax, run, sp.mean(axis=0) < TH.w_min_green, hatch="....", sigma=4)
+            M.hatch(ax, run, sp.mean(axis=0) < TH.w_light, hatch="....", sigma=4)
             M.barbs(ax, run, us.mean(axis=0), vs.mean(axis=0))
         M.tag(ax, _daytag(dom, cycle, day), run.label if len(times) >= 5 else "no data")
     L.bar(0.012, 0.36, S.TURN_CMAP, S.TURN_NORM, "Largest change in wind direction during the flight window (degrees)",
@@ -351,8 +344,9 @@ def extended(runs: list[Run], cycle, out: Path, days=(4, 5, 6), brief_dom: Domai
 
 
 # ---------------------------------------------------------------- meteogram
-def meteogram(target: Target, dom: Domain, cycle, series: dict, out: Path, days=(1, 2, 3)):
-    """Six stacked time series for one target box. ``series`` maps model key to a DataFrame."""
+def meteogram(area: Area, dom: Domain, cycle, series: dict, out: Path, days=(1, 2, 3), rule: WindRule | None = None):
+    """Six stacked time series for one flight area. ``series`` maps model key to a DataFrame. ``rule`` holds the
+    wind directions that suit the flux lines of the area, drawn as bands behind the wind direction."""
     zone = dom.zone
     main = series.get("rrfs")
     alt = series.get("hrrr")
@@ -421,7 +415,6 @@ def meteogram(target: Target, dom: Domain, cycle, series: dict, out: Path, days=
     note(ax, "share of the box with precipitation or radar echo each hour")
     # 3 wind speed
     ax = axs[2]
-    ax.axhspan(TH.w_min_green, TH.w_max_green, color="#e9f5ea", zorder=0, lw=0)
     ax.plot(x, main["ws"], color=cm, lw=2, zorder=3)
     if xa is not None:
         ax.plot(xa, alt["ws"], color=ca, lw=2, zorder=3)
@@ -430,16 +423,24 @@ def meteogram(target: Target, dom: Domain, cycle, series: dict, out: Path, days=
     note(ax, "solid: boundary-layer mean (RRFS), 80 m (HRRR)   dotted: gusts")
     ax.set_ylim(0, max(14, float(np.nanmax(main.get("gust", main["ws"]))) * 1.1))
     ax.set_ylabel("Wind,\nm/s", fontsize=8.5)
-    ax.text(0.996, (TH.w_min_green + 0.4) / ax.get_ylim()[1], "2 to 10 m/s draft range", transform=ax.transAxes,
-            fontsize=7, color="#3d7a47", va="bottom", ha="right")
+    if TH.w_speed_limit is not None:
+        ax.axhline(TH.w_speed_limit, color="#a03028", lw=1, zorder=2)
     # 4 direction
     ax = axs[3]
+    if rule is not None:
+        off = np.array([rule.off(d) for d in range(361)])
+        for sel, col in ((off <= rule.good_within, "#d6ecd9"), (off > rule.poor_beyond, "#f8dcd8")):
+            edge = np.flatnonzero(np.diff(np.r_[False, sel, False].astype(int)))
+            for a, b in zip(edge[::2], edge[1::2]):
+                ax.axhspan(a - 0.5, b - 0.5, color=col, zorder=0.5, lw=0)
     ax.scatter(x, main["wd"], s=9, color=cm, zorder=3)
     if xa is not None:
         ax.scatter(xa, alt["wd"], s=9, color=ca, zorder=3, marker="D")
     ax.set_ylim(0, 360)
     ax.set_yticks([0, 90, 180, 270, 360], ["N", "E", "S", "W", "N"])
     ax.set_ylabel("Wind\nfrom", fontsize=8.5)
+    if rule is not None:
+        note(ax, "green: the wind crosses the flux lines well   red: it blows along them")
     # 5 boundary layer
     ax = axs[4]
     ax.plot(x, main["hpbl"], color=cm, lw=2, zorder=3)
@@ -475,6 +476,6 @@ def meteogram(target: Target, dom: Domain, cycle, series: dict, out: Path, days=
     # series key, top right
     fig.text(0.915, 0.965, "■ RRFS", color=cm, fontsize=9, fontweight="bold", ha="right")
     fig.text(0.862, 0.965, "■ HRRR (first 48 h)", color=ca, fontsize=9, fontweight="bold", ha="right")
-    fig.text(0.085, 0.965, f"{target.key} · {target.name}", fontsize=12, fontweight="bold", color=S.INK)
-    fig.text(0.085 + 0.012 * (len(target.key) + len(target.name) + 4), 0.966, target.note, fontsize=9, color=S.INK2)
+    fig.text(0.085, 0.965, f"{area.key} · {area.name}", fontsize=12, fontweight="bold", color=S.INK)
+    fig.text(0.085 + 0.012 * (len(area.key) + len(area.name) + 4), 0.966, area.note, fontsize=9, color=S.INK2)
     return M.save(fig, out)

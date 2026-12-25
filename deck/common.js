@@ -116,7 +116,7 @@ function makeDeck({ outDir, title, footer }) {
         r.cell,
       ]);
     }
-    slide.addTable(body, { x, y, w, colW: [0.62, w - 0.62], rowH: [0.42].concat(rows.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Targets: ${title}` });
+    slide.addTable(body, { x, y, w, colW: [0.62, w - 0.62], rowH: [0.42].concat(rows.map(() => 0.3)), fontSize: 12, border: border(1.5), objectName: `Flight areas: ${title}` });
     return y + 0.42 + rows.length * 0.3 + 0.18;
   }
 

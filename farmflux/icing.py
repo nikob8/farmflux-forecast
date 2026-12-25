@@ -219,14 +219,13 @@ def rrfs_figure(grid: Grid, slw: list, valid: datetime, out: Path):
     return M.save(L.fig, out)
 
 
-def _box(grid: Grid, target):
-    w, e, s, n = target.box
-    return (grid.lon >= w) & (grid.lon <= e) & (grid.lat >= s) & (grid.lat <= n)
+def _box(grid: Grid, area):
+    return area.contains(grid.lon, grid.lat)
 
 
 def ifi_numbers(grid: Grid, lay: dict) -> dict:
     out = {}
-    for t in grid.dom.targets:
+    for t in grid.dom.areas:
         m = _box(grid, t)
         rows = []
         for i, (name, *_) in enumerate(LAYERS):
@@ -243,7 +242,7 @@ def ifi_numbers(grid: Grid, lay: dict) -> dict:
 
 def rrfs_numbers(grid: Grid, slw: list) -> dict:
     out = {}
-    for t in grid.dom.targets:
+    for t in grid.dom.areas:
         m = _box(grid, t)
         rows = []
         for i, (name, *_) in enumerate(LAYERS):
@@ -356,7 +355,7 @@ def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)
         k = max([i for i, f in enumerate(info["figures"]) if f.get("group") == "Now"], default=-1)
         info["figures"].insert(k + 1, fig)
         block["domains"][dom.key]["now"] = {"valid": valid.strftime("%Y-%m-%dT%H:%MZ"), "label": fmt_local(dom, valid),
-                                            "run": c.strftime("%Y-%m-%dT%H:%MZ"), "targets": ifi_numbers(grids[dom.key], lay)}
+                                            "run": c.strftime("%Y-%m-%dT%H:%MZ"), "areas": ifi_numbers(grids[dom.key], lay)}
         print(f"icing {dom.key}: official forecast from {c:%HZ} valid {valid:%HZ %d %b}", flush=True)
 
     # ---- briefing days: RRFS supercooled water for every hour of the flight window
@@ -397,7 +396,7 @@ def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)
                                         "title": f"Where icing is possible by altitude, {label}, {clock}",
                                         "file": f"{dom.key}/{fid}.png"})
                 frames.append({"h": h, "clock": clock, "time": fmt_local(dom, valid), "fig": fid,
-                               "valid": valid.strftime("%Y-%m-%dT%H:%MZ"), "targets": rrfs_numbers(grids[dom.key], lay[dom.key])})
+                               "valid": valid.strftime("%Y-%m-%dT%H:%MZ"), "areas": rrfs_numbers(grids[dom.key], lay[dom.key])})
             if not frames:
                 print(f"icing day {day} {dom.key}: no RRFS pressure-level data")
                 continue
@@ -408,7 +407,7 @@ def build(cycle: datetime, out: Path, at: datetime | None = None, days=(1, 2, 3)
                    "source": source, "note": note, "file": f"{dom.key}/{mid['fig']}.png"}
             k = max([i for i, f in enumerate(info["figures"]) if f.get("group") == f"Day {day}"], default=len(info["figures"]) - 1)
             info["figures"].insert(k + 1, fig)
-            block["domains"][dom.key]["days"][str(day)] = {"valid": mid["valid"], "label": mid["time"], "targets": mid["targets"],
+            block["domains"][dom.key]["days"][str(day)] = {"valid": mid["valid"], "label": mid["time"], "areas": mid["areas"],
                                                            "hours": frames, "mid": m}
         print(f"icing day {day}: done", flush=True)
     _pool(_frame, jobs)

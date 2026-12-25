@@ -139,15 +139,14 @@ def _obs_line(r) -> str:
 
 
 def summarize(dom: Domain, df: pd.DataFrame) -> dict:
-    out = {"n": int(len(df)), "counts": {c: int((df.cat == c).sum()) for c in CATS}, "targets": {}, "airports": [],
+    out = {"n": int(len(df)), "counts": {c: int((df.cat == c).sum()) for c in CATS}, "areas": {}, "airports": [],
            "missing_states": df.attrs.get("missing_states", [])}
-    for t in dom.targets:
-        w, e, s, n = t.box
-        sub = df[(df.lon >= w) & (df.lon <= e) & (df.lat >= s) & (df.lat <= n)]
+    for t in dom.areas:
+        sub = df[t.contains(df.lon, df.lat)]
         counts = {c: int((sub.cat == c).sum()) for c in CATS}
         worst = next((c for c in reversed(CATS) if counts[c]), None)
         low = sub["ceil"].min() if sub["ceil"].notna().any() else None
-        out["targets"][t.key] = {"n": int(len(sub)), "counts": counts, "worst": worst,
+        out["areas"][t.key] = {"n": int(len(sub)), "counts": counts, "worst": worst,
                                  "lowest_ceiling_ft": None if low is None else float(low),
                                  "min_vis_mi": float(sub["vsby"].min()) if sub["vsby"].notna().any() else None}
     for name, _, _ in dom.airports:
@@ -281,7 +280,7 @@ def _sat_panel(ax, dom: Domain, scan: Scan, width_px: int, labels=True):
     for sp in ax.spines.values():
         sp.set_edgecolor("#aab2bd")
         sp.set_linewidth(0.8)
-    M.draw_targets(ax, dom, labels=labels, lw=1.0)
+    M.draw_areas(ax, dom, labels=labels, lw=1.0)
     return sunlit
 
 

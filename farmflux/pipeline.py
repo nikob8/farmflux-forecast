@@ -15,8 +15,8 @@ from datetime import datetime, timedelta
 from . import fetch
 from .config import BRIEF_DOMAINS, DOMAINS, UTC, fh_of, window_times
 
-DOMS = ("midwest", "california")
-GLOBAL_DOMS = ("midwest", "california", "conus")
+DOMS = tuple(d.key for d in BRIEF_DOMAINS)
+GLOBAL_DOMS = (*DOMS, "conus")
 HRRRCAST_MEMBERS = [f"m{i:02d}" for i in range(9)]
 
 

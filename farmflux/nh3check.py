@@ -38,7 +38,7 @@ from pathlib import Path
 import numpy as np
 
 from . import fetch, tropess as T
-from .config import BRIEF_DOMAINS, UTC, Domain
+from .config import CHEM_DOMAINS, UTC, Domain
 
 NDAYS = 7                       # days pooled
 CAMS_WAIT = 8                   # minutes "fetch" waits for the CAMS store before it goes on without CAMS
@@ -103,6 +103,7 @@ def bilinear(lat, lon, field, plat, plon):
 _refused: set = set()         # days for which the server failed to answer, as opposed to days it does not hold
 GEOSCF_RETRIES = 3            # more tries for such days, after a pause
 GEOSCF_WAIT = 90.0            # seconds
+GEOSCF_PATIENCE = 10 * 60     # no new try once this many seconds have gone
 
 
 def geoscf_day(day: datetime, t_lo: float, t_hi: float) -> dict | None:
@@ -163,11 +164,15 @@ def geoscf_at(days: list[datetime], s: dict, retries: int = GEOSCF_RETRIES, wait
             if mm.any():
                 out[mm] = bilinear(g["lat"], g["lon"], g["nh3"][k], s["lat"][mm], s["lon"][mm])
 
+    start = time.monotonic()
     for n in range(len(days)):
         one(n)
     for _ in range(retries):
         again = [n for n, d in enumerate(days) if d in _refused]
         if not again:
+            break
+        if time.monotonic() - start + wait > GEOSCF_PATIENCE:
+            print(f"nh3check: GEOS-CF did not answer for {len(again)} of {len(days)} days, going on without them", flush=True)
             break
         print(f"nh3check: GEOS-CF did not answer for {len(again)} of {len(days)} days; asking again in {wait:.0f} s", flush=True)
         time.sleep(wait)
@@ -326,10 +331,10 @@ def merge_cams(parts: list[dict], keep_from: datetime | None = None, path: Path 
 def _download(remote) -> list[dict]:
     """The finished request as a list of {"lat", "lon", "times", "nh3"}."""
     T.DIR.mkdir(parents=True, exist_ok=True)
-    target = T.DIR / "cams_nh3.zip"
-    remote.download(str(target))
+    dest = T.DIR / "cams_nh3.zip"
+    remote.download(str(dest))
     parts = []
-    with zipfile.ZipFile(target) as z:
+    with zipfile.ZipFile(dest) as z:
         for name in z.namelist():
             p = T.DIR / f"cams_nh3_{Path(name).name}"
             p.write_bytes(z.read(name))
@@ -337,7 +342,7 @@ def _download(remote) -> list[dict]:
                 parts.append(cams_file_to_columns(p))
             finally:
                 p.unlink()
-    target.unlink()
+    dest.unlink()
     d = parts[0]
     print(f"CAMS ammonia: {sum(len(q['times']) for q in parts)} fields, {len(d['lat'])} x {len(d['lon'])} points, "
           f"{datetime.fromtimestamp(d['times'][0], UTC):%-d %b %HZ} to {datetime.fromtimestamp(parts[-1]['times'][-1], UTC):%-d %b %HZ}, "
@@ -687,7 +692,7 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
     S.setup()
     brief_file = out / "brief.json"
     brief = json.loads(brief_file.read_text())
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if f["id"] not in ("sat_nh3", "sat_nh3_dots")]
     brief.pop("nh3check", None)
@@ -710,7 +715,7 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
     print(f"nh3check: {len(days)} days ({label}), {len(s['t'])} daytime soundings over the lower 48, "
           f"GEOS-CF {'yes' if block['geoscf'] else 'no'} ({block['geoscf_days']} days), "
           f"CAMS {'yes' if block['cams'] else 'no'} ({block['cams_days']} days)", flush=True)
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         w, e, so, n = dom.extent
         m = (s["lon"] >= w) & (s["lon"] <= e) & (s["lat"] >= so) & (s["lat"] <= n)
@@ -719,10 +724,10 @@ def build(out: Path, ndays: int = NDAYS, end: datetime | None = None) -> dict | 
         hours = [datetime.fromtimestamp(float(t), UTC) for t in (np.percentile(s["t"][m] % 86400, 5), np.percentile(s["t"][m] % 86400, 95))]
         rec = {"n": int(m.sum()), "pass_utc": f"{hours[0]:%H:%M} to {hours[1]:%H:%M}",
                "all": {**summary(s, g, c, m), "r_geoscf": _r(s["col"][m], g[m]), "r_cams": _r(s["col"][m], c[m])},
-               "targets": {}}
-        for t in dom.targets:
+               "areas": {}}
+        for t in dom.areas:
             bw, be, bs, bn = t.box
-            rec["targets"][t.key] = summary(s, g, c, (s["lon"] >= bw) & (s["lon"] <= be) & (s["lat"] >= bs) & (s["lat"] <= bn))
+            rec["areas"][t.key] = summary(s, g, c, (s["lon"] >= bw) & (s["lon"] <= be) & (s["lat"] >= bs) & (s["lat"] <= bn))
         panels = [("TROPESS", "CrIS on NOAA-20, early afternoon", s["col"]),
                   ("GEOS-CF", "at the same soundings" if block["geoscf"] else "not available", g if block["geoscf"] else None),
                   ("CAMS", "at the same soundings" if block["cams"] else "not available for these days", c if block["cams"] else None)]

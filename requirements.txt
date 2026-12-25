@@ -10,3 +10,4 @@ requests>=2.31
 pillow>=10.0
 netCDF4>=1.7
 cdsapi>=0.7.4
+openpyxl>=3.1

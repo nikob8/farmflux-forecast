@@ -1,11 +1,11 @@
-"""Air paths with height: where the air over a target comes from and goes, and how high it travels.
+"""Air paths with height: where the air over a area comes from and goes, and how high it travels.
 
     python -m farmflux.traj3d 2026121512 out/2026121512
 
 This is not HYSPLIT or STILT. Each path follows the GFS wind in three dimensions: the horizontal
 wind and the model's own vertical motion (omega, in Pa/s) on 17 pressure levels from 1000 to
 300 hPa, every 3 hours at 0.25 degree. A path starts at a chosen height above the ground over
-the centre of a target box, in the middle of the flight window, and is followed 12 hours back
+the centre of a flight area, in the middle of the flight window, and is followed 12 hours back
 and 8 hours on. There is no mixing and no spreading: in a daytime boundary layer real air is
 stirred through the whole layer, so a single path stands for the mean flow at its height only.
 
@@ -35,7 +35,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 
 from . import fetch
-from .config import BRIEF_DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
+from .config import CHEM_DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 from .sources import MODELS
 
 LEVELS_HPA = (1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400, 350, 300)
@@ -336,30 +336,30 @@ def _map_paths(ax, o: dict, cols, color, arrow: bool, M, S, halo):
 
 
 def figure(dom: Domain, label: str, back: dict, fwd: dict, when: datetime, out: Path) -> Path:
-    """Two maps on top (arriving, leaving) and under them one height-against-time panel for each target.
+    """Two maps on top (arriving, leaving) and under them one height-against-time panel for each area.
 
-    ``back`` and ``fwd`` hold one path per target and start height, target by target: column
-    ``n * len(START_M) + h`` is target ``n`` at start height ``h``."""
+    ``back`` and ``fwd`` hold one path per area and start height, area by area: column
+    ``n * len(START_M) + h`` is area ``n`` at start height ``h``."""
     from matplotlib import patheffects
     from matplotlib.patches import Rectangle
 
     from . import maps as M, style as S
 
     halo = [patheffects.withStroke(linewidth=3.0, foreground="white")]
-    nt, nh = len(dom.targets), len(START_M)
+    nt, nh = len(dom.areas), len(START_M)
     per_row = 3
     rows = (nt + per_row - 1) // per_row
     ph, pgap, top, base = 1.42, 0.34, 0.34, 1.0             # inches: panel height, gap between rows, room above and below
     strip = base + rows * ph + (rows - 1) * pgap + top
     L = M.Layout(dom, 2, width=8.4, key_h=strip)
-    heads = [("Where the air over each target comes from", f"{BACK_HOURS} hours back from {fmt_local(dom, when)}"),
+    heads = [("Where the air over each area comes from", f"{BACK_HOURS} hours back from {fmt_local(dom, when)}"),
              ("Where that air goes", f"{FWD_HOURS} hours on from {fmt_local(dom, when)}")]
     for k, ax in enumerate(L.axes):
         M.base(ax, dom, labels=False, lw=0.8)
         o = back if k == 0 else fwd
         for h in range(nh):
             _map_paths(ax, o, [n * nh + h for n in range(nt)], HEIGHT_COLORS[h], k == 1, M, S, halo)
-        for t in dom.targets:
+        for t in dom.areas:
             ax.plot(*t.center, marker="o", ms=5.5, mfc="white", mec=S.INK, mew=1.3, transform=M.PC, zorder=14)
             # the name sits above the box and on top of the paths, which would cover a label inside it
             ax.annotate(t.key, (t.box[0], t.box[3]), xycoords=M.PC._as_mpl_transform(ax), xytext=(0, 2.5),
@@ -367,7 +367,7 @@ def figure(dom: Domain, label: str, back: dict, fwd: dict, when: datetime, out: 
                         color=S.INK, zorder=20, path_effects=halo)
         M.tag(ax, heads[k][0], heads[k][1])
 
-    # height against time, one panel a target, all on the same axes
+    # height against time, one panel a area, all on the same axes
     tb = -np.arange(back["agl"].shape[0]) * DT_MIN / 60.0
     tf = np.arange(fwd["agl"].shape[0]) * DT_MIN / 60.0
     peak = np.nanmax([np.nanmax(back["agl"]) if np.isfinite(back["agl"]).any() else 0,
@@ -376,7 +376,7 @@ def figure(dom: Domain, label: str, back: dict, fwd: dict, when: datetime, out: 
     left, right, gap = 0.062, 0.94, 0.022
     pw = (right - left - gap * (per_row - 1)) / per_row
     ticks = [-12, -6, 0, 6]
-    for n, t in enumerate(dom.targets):
+    for n, t in enumerate(dom.areas):
         r, c = divmod(n, per_row)
         y_in = base + (rows - 1 - r) * (ph + pgap)
         ax = L.fig.add_axes(L._rect(left + c * (pw + gap), pw, y_in, ph))
@@ -463,7 +463,7 @@ def wanted_hours(cycle: datetime, gfs_cycle: datetime, days) -> list[int]:
     """The GFS forecast hours that hold every path of every region and day."""
     need = set()
     mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         for day in days:
             when = local_to_utc(dom, day_date(cycle, dom, day), mid)
             a = (when - timedelta(hours=BACK_HOURS) - gfs_cycle).total_seconds() / 3600
@@ -483,7 +483,7 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict | None:
     man = json.loads(mf.read_text()) if mf.exists() else {"models": {}}
     c = man.get("models", {}).get("gfs", {}).get("cycle")
     gfs_cycle = datetime.strptime(c, "%Y-%m-%d %HZ").replace(tzinfo=UTC) if c else cycle
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if not f["id"].startswith("traj3d_")]
     brief.pop("traj3d", None)
@@ -497,11 +497,11 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict | None:
     block = {"start_m": list(START_M), "back_hours": BACK_HOURS, "fwd_hours": FWD_HOURS, "run": run, "domains": {}}
     mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
     nh = len(START_M)
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
-        lon0 = np.repeat([t.center[0] for t in dom.targets], nh)
-        lat0 = np.repeat([t.center[1] for t in dom.targets], nh)
-        h0 = np.tile(np.array(START_M, "f8"), len(dom.targets))
+        lon0 = np.repeat([t.center[0] for t in dom.areas], nh)
+        lat0 = np.repeat([t.center[1] for t in dom.areas], nh)
+        h0 = np.tile(np.array(START_M, "f8"), len(dom.areas))
         recs = {}
         for day in days:
             if day > len(info["days"]):
@@ -519,9 +519,9 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4, 5)) -> dict | None:
                 "id": fid, "group": "Chemistry", "title": f"Air paths with height, {label}",
                 "source": f"Computed here from {run} winds, vertical motion and heights on pressure levels",
                 "note": "A first look at transport, not a HYSPLIT or STILT run.", "file": f"{dom.key}/{fid}.png"})
-            rec = {"label": label, "time": fmt_local(dom, when), "fig": fid, "targets": {}}
-            for n, t in enumerate(dom.targets):
-                rec["targets"][t.key] = [{"start_m": int(START_M[h]), "back": describe(back, n * nh + h, -BACK_HOURS),
+            rec = {"label": label, "time": fmt_local(dom, when), "fig": fid, "areas": {}}
+            for n, t in enumerate(dom.areas):
+                rec["areas"][t.key] = [{"start_m": int(START_M[h]), "back": describe(back, n * nh + h, -BACK_HOURS),
                                           "fwd": describe(fwd, n * nh + h, FWD_HOURS)} for h in range(nh)]
             recs[str(day)] = rec
         block["domains"][dom.key] = {"days": recs}

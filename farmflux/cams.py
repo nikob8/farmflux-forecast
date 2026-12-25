@@ -32,7 +32,7 @@ import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .config import BRIEF_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
+from .config import CHEM_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 
 URL = os.environ.get("ADS_API_URL", "https://ads.atmosphere.copernicus.eu/api").rstrip("/")
 DATASET = "cams-global-atmospheric-composition-forecasts"
@@ -252,15 +252,15 @@ def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
     for tag, request in jobs:
         if not request["variable"]:
             continue
-        target = out / f"cams_{tag}.zip"
+        dest = out / f"cams_{tag}.zip"
         print(f"Requesting {tag}: {request['variable']}")
-        client.retrieve(DATASET, request, str(target))
-        with zipfile.ZipFile(target) as z:
+        client.retrieve(DATASET, request, str(dest))
+        with zipfile.ZipFile(dest) as z:
             for name in z.namelist():
                 dest = out / f"cams_{tag}_{Path(name).name}"
                 dest.write_bytes(z.read(name))
                 written.append(dest)
-        target.unlink()
+        dest.unlink()
     (out / "manifest.json").write_text(json.dumps({"run": f"{day}{hour}", "files": [p.name for p in written]}, indent=1))
     return written
 
@@ -294,13 +294,13 @@ def run_for(cycle: datetime) -> datetime:
 def map_times(cycle: datetime, days=DAYS) -> dict:
     """{(region key, day): UTC time of the middle of the flight window}."""
     mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
-    return {(d.key, day): local_to_utc(d, day_date(cycle, d, day), mid) for d in BRIEF_DOMAINS for day in days}
+    return {(d.key, day): local_to_utc(d, day_date(cycle, d, day), mid) for d in CHEM_DOMAINS for day in days}
 
 
 def window_times(cycle: datetime, days=DAYS) -> dict:
     """{(region key, day, local hour): UTC time} for every hour of every flight window."""
     return {(d.key, day, h): local_to_utc(d, day_date(cycle, d, day), h)
-            for d in BRIEF_DOMAINS for day in days for h in range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1)}
+            for d in CHEM_DOMAINS for day in days for h in range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1)}
 
 
 def needed_leads(cycle: datetime, days=DAYS) -> list[int]:
@@ -508,12 +508,12 @@ def _grid(dom: Domain, f: dict, name: str):
 
 
 def numbers(dom: Domain, f: dict) -> dict:
-    """Mean and highest value in each target box. A box smaller than the grid takes its nearest point."""
+    """Mean and highest value in each flight area. A box smaller than the grid takes its nearest point."""
     import numpy as np
 
     grid, (j, i) = _grid(dom, f, "cams")
     out = {}
-    for t in dom.targets:
+    for t in dom.areas:
         w, e, s, n = t.box
         m = (grid.lon >= w) & (grid.lon <= e) & (grid.lat >= s) & (grid.lat <= n)
         if not m.any():
@@ -572,10 +572,10 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
     run = run_for(cycle)
     brief_file = out / "brief.json"
     brief = json.loads(brief_file.read_text())
-    for dom in BRIEF_DOMAINS:
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if not f["id"].startswith("cams_")]
-    block = {"run": f"{run:%HZ %-d %b}", "status": "ok", "domains": {d.key: {"days": {}} for d in BRIEF_DOMAINS}}
+    block = {"run": f"{run:%HZ %-d %b}", "status": "ok", "domains": {d.key: {"days": {}} for d in CHEM_DOMAINS}}
 
     data = load(run)
     if data is None and key():
@@ -610,7 +610,7 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
     hours = list(range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1))
     mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
     times = window_times(cycle, days)
-    for dom in BRIEF_DOMAINS:                                   # the day's own map is now the middle hour's file
+    for dom in CHEM_DOMAINS:                                   # the day's own map is now the middle hour's file
         for old in (out / dom.key).glob("cams_d*.png"):
             old.unlink()
     # GEOS-CF for every hour of the windows. The chemistry step has usually cached them all; whatever is
@@ -621,7 +621,7 @@ def build(cycle: datetime, out: Path, days=DAYS) -> dict:
         print("cams: GEOS-CF hours on disk: " + ", ".join(f"{k} {a} of {b}" for k, (a, b) in got.items()), flush=True)
     jobs = []
     for day in days:
-        for dom in BRIEF_DOMAINS:
+        for dom in CHEM_DOMAINS:
             info = brief["domains"][dom.key]
             if day > len(info["days"]):
                 continue

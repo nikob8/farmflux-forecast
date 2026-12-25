@@ -51,6 +51,18 @@ def build_site(out: Path, site: Path) -> Path:
         brief["extended"]["file"] = take(brief["extended"]["file"])
     for e in brief.get("external", []):
         e["file"] = take(e["file"])
+    # the flights: the page loads one plan and one run at a time from their own files
+    if (out / "flights").is_dir():
+        (site / "flights").mkdir()
+        for f in sorted((out / "flights").glob("*.json")):
+            shutil.copy(f, site / "flights" / f.name)
+        for p in (brief.get("flights") or {}).get("plans", []):
+            f = site / p["file"]
+            path = json.loads(f.read_text())
+            new = path["map"]["file"].rsplit(".", 1)[0] + ".webp"
+            _convert(out / path["map"]["file"], site / new)
+            path["map"]["file"] = new
+            f.write_text(json.dumps(path, separators=(",", ":")))
     (site / "brief.json").write_text(json.dumps(brief, separators=(",", ":")))
     shutil.copy(TEMPLATE, site / "index.html")
     (site / ".nojekyll").write_text("")

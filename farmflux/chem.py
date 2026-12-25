@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from . import cams, camsemis, fetch, maps as M, style as S
-from .config import BRIEF_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
+from .config import CHEM_DOMAINS, DOMAINS, FLIGHT_WINDOW, UTC, Domain, day_date, fmt_local, local_to_utc
 from .icing import Grid, _box, _crop, _grid
 
 GDS = "https://opendap.nccs.nasa.gov/dods/gmao/geos-cf/v2/fcst/{coll}.latest"
@@ -381,10 +381,10 @@ def emission_figure(dom: Domain, day_mean: dict | None, inv: dict | None, label:
 
 def emis_numbers(dom: Domain, day_mean: dict | None, inv: dict | None) -> dict:
     """Box means in ng per m2 per s: GEOS-CF over the day (``_day``) and the CAMS inventory over the month (``_cams``)."""
-    out = {t.key: {} for t in dom.targets}
+    out = {t.key: {} for t in dom.areas}
     if day_mean is not None:
         grid, (j, i) = cf_grid(dom, day_mean)
-        for t in dom.targets:
+        for t in dom.areas:
             m = _box(grid, t)
             if m.any():
                 for name, *_ in EMIS:
@@ -394,7 +394,7 @@ def emis_numbers(dom: Domain, day_mean: dict | None, inv: dict | None) -> dict:
             continue
         grid, (j, i) = cams._grid(dom, inv[tag], "camsemis")
         a = inv[tag]["v"][np.ix_(j, i)]
-        for t in dom.targets:
+        for t in dom.areas:
             m = _box(grid, t)
             if not m.any():                                  # a box smaller than the grid takes its nearest point
                 w, e, s, n = t.box
@@ -446,7 +446,7 @@ def particle_figure(grid: Grid, rr: dict, hr: dict | None, f: dict | None, valid
 def cf_numbers(dom: Domain, f: dict) -> dict:
     grid, (j, i) = cf_grid(dom, f)
     out = {}
-    for t in dom.targets:
+    for t in dom.areas:
         m = _box(grid, t)
         row = {}
         for k in ("nh3", "nox", "hno3", "nh3_col", "no2_col", "pm25", "pm_an", "pbl"):
@@ -460,7 +460,7 @@ def cf_numbers(dom: Domain, f: dict) -> dict:
 
 def aer_numbers(grid: Grid, a: dict) -> dict:
     out = {}
-    for t in grid.dom.targets:
+    for t in grid.dom.areas:
         m = _box(grid, t)
         row = {}
         for k in ("smoke", "pm25"):
@@ -485,7 +485,7 @@ _GRIDS: dict = {}
 
 def _grids() -> dict:
     if not _GRIDS:
-        _GRIDS.update({d.key: _grid(d) for d in BRIEF_DOMAINS})
+        _GRIDS.update({d.key: _grid(d) for d in CHEM_DOMAINS})
     return _GRIDS
 
 
@@ -525,8 +525,8 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4)) -> dict:
     brief_file = out / "brief.json"
     brief = json.loads(brief_file.read_text())
     grids = _grids()
-    block = {"domains": {d.key: {"days": {}} for d in BRIEF_DOMAINS}, "geoscf": None, "camsemis": None}
-    for dom in BRIEF_DOMAINS:
+    block = {"domains": {d.key: {"days": {}} for d in CHEM_DOMAINS}, "geoscf": None, "camsemis": None}
+    for dom in CHEM_DOMAINS:
         info = brief["domains"][dom.key]
         info["figures"] = [f for f in info["figures"] if not f["id"].startswith(("nitrogen_", "emission_", "particles_"))]
         for kind in HOURLY:                       # the day's own map is now the middle hour's file
@@ -543,7 +543,7 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3, 4)) -> dict:
 
     hours = list(range(FLIGHT_WINDOW[0], FLIGHT_WINDOW[1] + 1))          # local hours of the flight window
     mid = (FLIGHT_WINDOW[0] + FLIGHT_WINDOW[1]) // 2
-    plan = [(day, dom) for day in days for dom in BRIEF_DOMAINS if day <= len(brief["domains"][dom.key]["days"])]
+    plan = [(day, dom) for day in days for dom in CHEM_DOMAINS if day <= len(brief["domains"][dom.key]["days"])]
     when = {(day, dom.key, h): local_to_utc(dom, day_date(cycle, dom, day), h) for day, dom in plan for h in hours}
 
     # Everything the maps need from GEOS-CF is downloaded first, the three collections side by side.

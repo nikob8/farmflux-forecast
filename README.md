@@ -2,13 +2,14 @@
 
 Builds four things from one model cycle, using only free public data:
 
-1. a **draft stoplight table** (P, C, W, T, S for each target and Day 1 to 5),
+1. a **draft stoplight table** (P, C, W, T, S for each flight area and Day 1 to 5),
 2. a **PowerPoint weather briefing** built around that table,
 3. a short **PowerPoint chemistry outlook** (nitrogen species, smoke and dust, air paths),
-4. a **static website** (dashboard) showing the same tables and figures.
+4. a **static website** (dashboard) showing the same tables and figures, with a view that
+   flies the flight plans in `flightplans/` through the forecast.
 
-Everything is an automated draft for the forecaster to check. Target boxes and
-thresholds are placeholders and live in one file, `farmflux/config.py`.
+Everything is an automated draft for the forecaster to check. Flight areas and
+thresholds live in one file, `farmflux/config.py`. The Midwest areas are placeholders.
 
 This is a prototype under test. It is not an official NASA, NOAA or ECMWF product
 and must not be used for flight safety decisions.
@@ -34,8 +35,9 @@ Or step by step:
 | 3a | `python -m farmflux.current out/2026121412` | station flight categories and satellite images, added to `brief.json` |
 | 3b | `python -m farmflux.icing 2026121412 out/2026121412` | icing by altitude: the official forecast for the flight day, and an RRFS estimate for every hour of the flight window on Days 1 to 3; added to `brief.json` |
 | 3c | `python -m farmflux.chem 2026121412 out/2026121412` | nitrogen species and smoke, dust and particles, one map for every hour of the flight window (the page plays them as a movie), GEOS-CF's mixing layer height over each box for every hour (it explains much of the daily cycle of near-surface ammonia), and the day's emissions in GEOS-CF beside the monthly CAMS inventory when `data/camsemis` holds it; added to `brief.json` |
+| 3c2 | `python -m farmflux.flights 2026121412 out/2026121412` | the flight plans in `flightplans/` flown through the RRFS forecast on Days 1 to 3 with take-off at 9, 10, 11 am and noon: wind and its angle to every flux leg, boundary-layer top, cloud, temperature, and GEOS-CF ammonia near the ground when step 3c has run; writes `flights/` and adds to `brief.json` |
 | 3d | `python -m farmflux.traj 2026121412 out/2026121412` | forward and backward air paths from model winds, from a grid of points across each box and from each box centre, added to `brief.json` |
-| 3d2 | `python -m farmflux.traj3d 2026121412 out/2026121412` | air paths with height: paths from 100, 500 and 1,500 m above each box centre that follow the GFS wind and its vertical motion, drawn on maps with a height-against-time panel for every target; downloads its own GFS pressure-level fields |
+| 3d2 | `python -m farmflux.traj3d 2026121412 out/2026121412` | air paths with height: paths from 100, 500 and 1,500 m above each box centre that follow the GFS wind and its vertical motion, drawn on maps with a height-against-time panel for every flight area; downloads its own GFS pressure-level fields |
 | 3e | `python -m farmflux.cams build 2026121412 out/2026121412` | ammonia and NO + NO2 in GEOS-CF and CAMS side by side, one map for every hour of the flight window (CAMS has these fields every 3 hours, so the hours between are interpolated in time and labelled so); left out when no CAMS run is on disk and no key is set |
 | 3f | `python -m farmflux.satcheck build out/2026121412` | satellite check: NO2 and formaldehyde columns from TEMPO and TROPOMI beside GEOS-CF and CAMS for the newest complete satellite day (`--day YYYYMMDD` picks another) |
 | 3g | `python -m farmflux.nh3check build out/2026121412` | ammonia check: the newest week of TROPESS CrIS soundings beside GEOS-CF and CAMS read at the same place and time, drawn as smoothed fields (a Gaussian-weighted mean of the values at the soundings, 75 km wide, the same for all three) and as one dot per sounding. Download the soundings first with `python -m farmflux.nh3check fetch` (needs `EARTHDATA_TOKEN`; the CAMS part needs `ADS_API_KEY`) |
@@ -44,9 +46,31 @@ Or step by step:
 | 4b | `node deck/build_chem_deck.js out/2026121412 chemistry.pptx` | the chemistry deck |
 | 5 | `python -m farmflux.site out/2026121412 site` | the website in `site/` |
 
+Weather products cover the Midwest, California and Virginia (the test flights). Chemistry, air paths and
+satellite checks cover the Midwest and California.
+
 Steps 3a and 3b take `--at YYYYMMDDHHMM` (UTC) to rebuild a past moment. Without it they use the present time.
 
 View the site with `python -m http.server -d site 8000`.
+
+## Add or update a flight plan
+
+1. Put the workbook in `flightplans/`, named `FF <name> v<number>.xlsx`, for example `FF Tulare v3.xlsx`.
+   Of each name only the highest version is flown.
+2. Keep the layout of the workbooks there: a table whose header starts with `Identifier`, one row per waypoint with
+   distance, time, altitude and notes, and the list of waypoints with latitude and longitude beside or under it.
+   A leg is a flux leg when the cell of the waypoint it starts from is shaded gray.
+3. Altitudes are feet above ground. `MIN` is read as 50 ft above ground, `ABL` as 10,000 ft above ground and `PD` as
+   20,000 ft above sea level. The altitude of a row belongs to the leg that ends there; to change altitude at a waypoint,
+   repeat its row with the new altitude. A row without an altitude keeps the height of the row above it. Times longer than the
+   distance needs are flown as a spiral or a wait at the waypoint.
+4. Run `python -m farmflux.flightplan`. It prints the legs, the total time, the best wind direction and a remark for
+   everything it had to guess.
+5. Commit the file. The next build flies it. The plan is matched to the flight area that holds most of its flux legs, and
+   the wind colours of that area follow from its flux lines. To set a direction by hand, or to change the limits of 30° and
+   60° for one area, add a line to `WIND_RULES` in `farmflux/config.py`; it wins over the plan.
+
+The repository is public, so remove names from the file properties of a workbook before adding it.
 
 ## Where the data comes from
 
@@ -127,7 +151,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 
 | File | What it does |
 |---|---|
-| `farmflux/config.py` | domains, target boxes, flight window, **all thresholds** |
+| `farmflux/config.py` | regions, flight areas (a box, or a circle around an airport), flight window, best wind directions, **all thresholds** |
 | `farmflux/sources.py` | where each model lives and which fields are read |
 | `farmflux/fetch.py` | byte-range download, decode, crop, cache |
 | `farmflux/pipeline.py` | fetches everything for one cycle; when the GFS run of the cycle is still arriving it waits for it, up to 40 minutes |
@@ -143,7 +167,9 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 | `farmflux/icing.py` | icing by altitude layer: official forecast for the flight day, RRFS estimate for every hour of the flight window on Days 1 to 3 |
 | `farmflux/chem.py` | GEOS-CF nitrogen species and emissions, hour by hour; RRFS and HRRR smoke, dust, fires; the two-model emission figure |
 | `farmflux/camsemis.py` | CAMS global emission inventories (a stand-in for the emissions of the ECMWF model): access check, download of one month for the lower 48, packing into a log (needs `ADS_API_KEY` to download) |
-| `farmflux/traj.py` | air paths to and from each target box, from a grid across the box and from its centre (own integration, tested against a constant wind and a there-and-back run) |
+| `farmflux/flightplan.py` | reads a flight plan workbook: waypoints, legs, altitudes, times, which legs are flux legs, and the best wind direction for them; `python -m farmflux.flightplan` lists what it understood |
+| `farmflux/flights.py` | flies the plans through the forecast (downloads RRFS pressure levels, reads every field at the aircraft) |
+| `farmflux/traj.py` | air paths to and from each flight area, from a grid across the box and from its centre (own integration, tested against a constant wind and a there-and-back run) |
 | `farmflux/traj3d.py` | air paths with height from GFS pressure-level winds: download, three-dimensional integration, numbers and the map-plus-height figure (own integration, tested against steady wind, steady sinking, terrain-following flow, a there-and-back run and the interpolation in space, pressure and time) |
 | `farmflux/cams.py` | CAMS access check, download, the two-model figure and numbers (needs `ADS_API_KEY` to download) |
 | `farmflux/satcheck.py` | satellite check: reads TEMPO, TROPOMI, GEOS-CF and CAMS columns for one day, draws them side by side and writes box means (the CAMS part needs `ADS_API_KEY`) |
@@ -160,24 +186,26 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 
 ## Known limits of this first version
 
-- Target boxes are rough rectangles, not the flight plans.
+- The Midwest flight areas are rough rectangles until their flight plans arrive. The best wind direction of an area comes from its flight plan, so the Midwest areas and Virginia have no wind colour yet.
+- The flight view uses planned leg times, not a performance model: wind does not change the ground speed. Heights between waypoints are filled in with ordinary climb and descent rates. The fields are hourly on a 3 km grid with 14 pressure levels up to 600 hPa, so a cloud edge or a wind shift can be off by several miles or many minutes.
 - Precipitation is the model total of rain, snow, sleet and freezing rain (liquid equivalent); the types are not separated yet.
 - T is a number with no judgement. S is favorable when the soil is thawing or moist (a first guess from the forecaster's guidance, thresholds in `farmflux/config.py`). The day's headline counts P, C and W only.
 - The precipitation in S is counted up to 1 pm local on the day (`stats.lookback`): what MRMS measured from 72 hours before 1 pm on Day 1 (`s_precip_lookback_h`) up to the model run, the same period for every day, plus everything the model forecasts from the run to 1 pm on that day. With a 12Z run that is 41 hours measured and 31 forecast for Day 1 in the Midwest, 72 hours in all; Day 2 has 55 forecast hours and Day 3 has 79, so the period grows by a day each time. On Days 4 and 5 the global models end it at 18Z. 5 mm together gives "recent precip". The 72 hours and the 5 mm are first guesses, and on the later days rain from the start of the period is several days old. The soil moisture itself is still the model's (RRFS), not a measurement. MRMS is weak where radar coverage is poor, mostly in the western mountains; points without coverage are left out of a box mean. When a link of the MRMS chain is missing the build counts the forecast only and says so on the page.
 - SMAP soil moisture is a check on the model, not part of the S rule. Its footprint is about 35 km, so it shows an irrigated district, not a field; there is no value over frozen or snow-covered ground and dense forest; nearly frozen ground can read too dry; values flagged "not of recommended quality" are kept and hatched. The comparison uses the model's first hour, while the SMAP values are up to 4 days old.
-- The 2 m/s wind minimum marks calm California valley days as unfavorable.
+- W judges direction only. A mean wind under 2 m/s (`w_light`) is marginal at best, because its direction means little. There is no upper speed limit yet (`w_speed_limit`, `w_gust_limit`); the flight scientists and pilots may set one.
 - Days 4 and 5 are a vote of four global models at 0.25 degrees, and AIGFS has no cloud field.
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.
 - The Now page is a snapshot from build time. It does not refresh by itself. At night the satellite frames are infrared, where low cloud and fog show poorly.
 - Icing on Days 1 to 3 is an estimate from RRFS, without severity. Layers are above sea level.
-- No automated tests yet. Figures use the Inter font when installed, otherwise DejaVu Sans.
-- Chemistry has no good-day thresholds: the tints only rank the targets. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
+- Few automated tests yet (`tests/` covers the flight plans). Figures use the Inter font when installed, otherwise DejaVu Sans.
+- Chemistry has no good-day thresholds: the tints only rank the flight areas. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
 - Air paths follow a single wind level, from a grid of points across each box or from its centre. They are a first look at transport, not a footprint.
 - The satellite check uses the satellite columns as delivered and applies no averaging kernels to the models, so it shows patterns and rough amounts, not a validation. A satellite mean covers only the part of a box the satellite measured. TROPOMI NO2 can come out negative at low sun over snow. Where a region is seen by two TROPOMI passes about 100 minutes apart, the pass that covers more of it comes first and sets the hour the models are shown for.
-- The ammonia check looks back: TROPESS files are days late, and a day holds only a few soundings per target box, so it pools a week. Where CrIS has little signal the retrieval stays near its starting guess (about 0.25 × 10¹⁵ molecules per cm²), so low values mean nothing was detected. No averaging kernels are applied to the models.
-- The hour-by-hour weather maps come from one model each: HRRR on Day 1 when its run reaches 4 pm local, otherwise RRFS. Flyable hours and wind steadiness are summaries of the whole flight window and have no hourly version; the soil figure has one version per day.
+- The ammonia check looks back: TROPESS files are days late, and a day holds only a few soundings per flight area, so it pools a week. Where CrIS has little signal the retrieval stays near its starting guess (about 0.25 × 10¹⁵ molecules per cm²), so low values mean nothing was detected. No averaging kernels are applied to the models.
+- The hour-by-hour weather maps come from one model each: HRRR on Day 1 when its run reaches 4 pm local, otherwise RRFS. Dry hours without a low ceiling and wind steadiness are summaries of the whole flight window and have no hourly version; the soil figure has one version per day.
 - The mixing layer height is GEOS-CF's own (`zpbl`). CAMS has none in the fields read here. CAMS near-surface fields come every 3 hours, so an hour between two steps is a blend of them; near sunset that brings the evening build-up in too early, and the page says so on those frames.
 - GEOS-CF publishes its daily forecast through the afternoon (UTC), so a midday build still reads yesterday's run and has GEOS-CF chemistry for Days 1 to 3 only.
 - The CAMS store (ADS) lets only a few requests of one account wait at a time and refuses every new one beyond that, with the message "Maximum number queued requests for this dataset has been reached". Runs older than a few days come from tape and can wait for hours. The ammonia check therefore fetches each day's CAMS ammonia early, while it is quick, keeps it between builds, and never has more than one request waiting: a later build collects it instead of asking again. `python -m farmflux.cams queue` lists what the account has waiting.
 - The CAMS store is sometimes down or answers with errors for an hour or more (23 Dec 2026). The client library would keep asking for hours, which once held a build until GitHub stopped it. `farmflux/cams.py` therefore first looks whether the store answers at all (three tries, under two minutes) and lets the library retry a failing call five times, a minute apart. After that the build goes on without the CAMS panels, and the next build asks again.
+- NASA's GEOS-CF server sometimes accepts a connection and then says nothing. On 24 Dec 2026 that kept one build waiting until its 100 minutes were up, and the page was not updated. `run_briefing.sh` therefore gives every step after the table and figures its own time limit and all of them together 70 minutes (`LIMIT_MIN`); a step that is stopped or skipped costs its own panel, and the slides and the page are still made.
 - The ECMWF open-data bucket on AWS sometimes refuses requests (HTTP 503). The build then reads those files from the Google Cloud copy; if both refuse, it skips those hours and says so. The 12Z ECMWF run is not out until about 19:45 UTC, so an earlier build uses the newest run that is.

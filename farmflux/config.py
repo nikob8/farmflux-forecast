@@ -1,11 +1,12 @@
-"""Domains, targets, flight window and draft thresholds.
+"""Regions, flight areas, flight window and draft thresholds.
 
 Everything a forecaster is likely to tune lives in this file.
-Target boxes are PLACEHOLDERS until the Midwest flight plans arrive.
+The Midwest areas are PLACEHOLDERS until their flight plans arrive.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -19,17 +20,67 @@ N_DAYS = 5
 
 
 @dataclass(frozen=True)
-class Target:
+class Area:
+    """One flight area: a rectangle, or a circle when ``circle`` is set (``box`` then encloses it)."""
     key: str
     name: str
     note: str
     box: tuple[float, float, float, float]  # west, east, south, north
     priority: int = 1
+    circle: tuple[float, float, float] | None = None  # longitude, latitude, radius in nautical miles
 
     @property
     def center(self) -> tuple[float, float]:
         w, e, s, n = self.box
         return (w + e) / 2, (s + n) / 2
+
+    def contains(self, lon, lat):
+        """True where a point (or each point of two arrays) lies inside the area."""
+        w, e, s, n = self.box
+        inside = (lon >= w) & (lon <= e) & (lat >= s) & (lat <= n)
+        if self.circle:
+            lo, la, nm = self.circle
+            dx = (lon - lo) * 60.0 * math.cos(math.radians(la))
+            dy = (lat - la) * 60.0
+            inside = inside & (dx * dx + dy * dy <= nm * nm)
+        return inside
+
+    def outline(self, n: int = 12) -> tuple[list[float], list[float]]:
+        """Longitudes and latitudes of the closed edge, for drawing."""
+        w, e, s, north = self.box
+        if self.circle:
+            lo, la, nm = self.circle
+            ang = [2 * math.pi * k / (8 * n) for k in range(8 * n + 1)]
+            return ([lo + nm / 60.0 / math.cos(math.radians(la)) * math.sin(x) for x in ang],
+                    [la + nm / 60.0 * math.cos(x) for x in ang])
+        step = [k / (n - 1) for k in range(n)]
+        lons = [w + (e - w) * x for x in step] + [e] * n + [e - (e - w) * x for x in step] + [w] * n
+        lats = [north] * n + [north - (north - s) * x for x in step] + [s] * n + [s + (north - s) * x for x in step]
+        return lons, lats
+
+
+def around(key: str, name: str, note: str, lon: float, lat: float, nm: float, priority: int = 1) -> Area:
+    """A flight area that is a circle of ``nm`` nautical miles around a point."""
+    dy, dx = nm / 60.0, nm / 60.0 / math.cos(math.radians(lat))
+    return Area(key, name, note, (lon - dx, lon + dx, lat - dy, lat + dy), priority, (lon, lat, nm))
+
+
+@dataclass(frozen=True)
+class WindRule:
+    """Which wind directions suit the flux lines of one area.
+
+    ``best`` holds the best directions in degrees (where the wind comes from). The color of the W column is the
+    angle between the forecast wind and the nearest of them: up to ``good_within`` degrees is favorable, more than
+    ``poor_beyond`` is unfavorable, anything between is marginal. Both limits can differ from area to area.
+    """
+    best: tuple[float, ...]
+    good_within: float = 30.0
+    poor_beyond: float = 60.0
+    source: str = "set by hand"
+
+    def off(self, wd: float) -> float:
+        """Degrees between a wind direction and the nearest best direction."""
+        return min(abs((wd - b + 180.0) % 360.0 - 180.0) for b in self.best)
 
 
 @dataclass(frozen=True)
@@ -38,7 +89,7 @@ class Domain:
     name: str
     extent: tuple[float, float, float, float]  # west, east, south, north
     tz: str
-    targets: tuple[Target, ...]
+    areas: tuple[Area, ...]
     airports: tuple[tuple[str, float, float], ...] = ()
     barb_km: float = 110.0  # spacing of wind barbs on maps
     margin: float = 0.6     # degrees of data kept beyond the map edge
@@ -61,13 +112,11 @@ MIDWEST = Domain(
     name="Midwest",
     extent=(-105.5, -86.5, 28.5, 49.5),
     tz="America/Chicago",
-    targets=(
-        Target("ND", "North Dakota", "Red River Valley cropland", (-99.5, -96.6, 46.0, 48.6), 1),
-        Target("NE", "Nebraska", "Platte valley, near Lincoln base", (-100.5, -96.0, 40.0, 42.0), 1),
-        Target("IL", "Illinois", "Central corn and soybean belt", (-90.6, -87.8, 39.4, 41.4), 1),
-        Target("KS", "Kansas", "Southwest and central feedlots", (-101.5, -97.5, 37.0, 39.0), 1),
-        Target("AR", "Arkansas", "Delta rice country", (-92.0, -90.2, 33.8, 36.2), 2),
-        Target("TX", "N. Texas", "Panhandle feedlots", (-103.0, -100.2, 34.0, 36.4), 2),
+    areas=(
+        Area("ND", "North Dakota", "Red River Valley cropland", (-99.5, -96.6, 46.0, 48.6), 1),
+        Area("NE", "Nebraska", "Platte valley, near Lincoln base", (-100.5, -96.0, 40.0, 42.0), 1),
+        Area("KS", "Kansas", "Southwest and central feedlots", (-101.5, -97.5, 37.0, 39.0), 1),
+        Area("AR", "Arkansas", "Delta rice country", (-92.0, -90.2, 33.8, 36.2), 2),
     ),
     airports=(("LNK", -96.759, 40.851), ("MCI", -94.714, 39.298)),
     barb_km=120.0,
@@ -78,13 +127,24 @@ CALIFORNIA = Domain(
     name="California",
     extent=(-124.8, -113.8, 32.0, 41.2),
     tz="America/Los_Angeles",
-    targets=(
-        Target("SAC", "Sacramento Valley", "Rice", (-122.5, -121.4, 38.7, 40.0), 1),
-        Target("SJV", "San Joaquin Valley S.", "Tree nuts, citrus, dairies", (-120.4, -118.8, 35.0, 36.9), 1),
-        Target("IMP", "Imperial Valley", "Alfalfa, feedlots", (-115.9, -115.1, 32.65, 33.35), 1),
+    areas=(
+        Area("SAC", "Sacramento Valley", "Rice", (-122.5, -121.4, 38.7, 40.0), 1),
+        Area("SJV", "San Joaquin Valley S.", "Tree nuts, citrus, dairies", (-120.4, -118.8, 35.0, 36.9), 1),
+        Area("IMP", "Imperial Valley", "Alfalfa, feedlots", (-115.9, -115.1, 32.65, 33.35), 1),
     ),
-    airports=(("ONT", -117.601, 34.056), ("RIV", -117.259, 33.881)),
+    airports=(("RIV", -117.259, 33.881),),
     barb_km=70.0,
+)
+
+# Test flights from Langley: 50 nautical miles around KLFI. This region has the weather products only.
+VIRGINIA = Domain(
+    key="virginia",
+    name="Virginia",
+    extent=(-79.2, -73.9, 34.95, 39.2),
+    tz="America/New_York",
+    areas=(around("VA", "Virginia test flights", "50 nautical miles around KLFI", -76.3605, 37.0829, 50.0),),
+    airports=(("LFI", -76.3605, 37.0829),),
+    barb_km=36.0,
 )
 
 CONUS = Domain(
@@ -92,13 +152,20 @@ CONUS = Domain(
     name="United States",
     extent=(-125.5, -67.0, 23.0, 50.5),
     tz="America/Chicago",
-    targets=MIDWEST.targets + CALIFORNIA.targets,
+    areas=MIDWEST.areas + CALIFORNIA.areas + VIRGINIA.areas,
     barb_km=400.0,
     margin=10.0,
 )
 
-DOMAINS = {d.key: d for d in (MIDWEST, CALIFORNIA, CONUS)}
-BRIEF_DOMAINS = (MIDWEST, CALIFORNIA)
+DOMAINS = {d.key: d for d in (MIDWEST, CALIFORNIA, VIRGINIA, CONUS)}
+BRIEF_DOMAINS = (MIDWEST, CALIFORNIA, VIRGINIA)   # weather products
+CHEM_DOMAINS = (MIDWEST, CALIFORNIA)              # chemistry, air paths and satellite checks
+
+# Best wind directions per flight area, by area key, for example
+#     "SJV": WindRule(best=(340, 160), good_within=30, poor_beyond=60, source="flight scientist, January 2027"),
+# An area listed here uses these values. An area that is not listed takes them from its flight plan: the wind that
+# crosses the flux lines at a right angle is best (see flightplan.py). An area with neither has no wind color.
+WIND_RULES: dict[str, WindRule] = {}
 
 
 # ---------------------------------------------------------------- time helpers
@@ -141,7 +208,7 @@ def fh_of(cycle: datetime, valid: datetime) -> int:
 # Starting proposals only. They are meant to be tuned with the flight scientists.
 @dataclass
 class Thresholds:
-    # P: share of the target box that gets measurable precipitation in the flight window (%).
+    # P: share of the flight area that gets measurable precipitation in the flight window (%).
     # Precipitation is the model total (APCP): rain, snow, sleet and freezing rain together, as liquid equivalent.
     wet_mm: float = 0.25           # "measurable" hourly/window precipitation
     refl_dbz: float = 20.0         # echo counted as precipitation
@@ -156,14 +223,12 @@ class Thresholds:
     # coarse global models have no ceiling: use low cloud cover alone
     c_coarse_green: float = 25.0
     c_coarse_red: float = 60.0
-    # W: boundary-layer wind (m/s) and direction change through the window (deg)
-    w_min_green: float = 2.0
-    w_max_green: float = 10.0
-    w_min_yellow: float = 1.5
-    w_max_yellow: float = 13.0
-    turn_green: float = 30.0
-    turn_yellow: float = 60.0
-    gust_red: float = 18.0
+    # W: the color is the wind direction against the flux lines of each area (WIND_RULES above). Wind speed and
+    # gusts are shown as numbers without a judgement. A speed limit for flight safety goes here once the pilots
+    # name one (m/s, None = no limit): hourly mean boundary-layer wind, and gusts at 10 m.
+    w_speed_limit: float | None = None
+    w_gust_limit: float | None = None
+    w_light: float = 2.0             # below this mean speed the direction is poorly defined, so the table says "light"
     # T carries no judgement: the table shows the window-maximum 2 m temperature (deg C).
     # The words below are only a plain description for notes.
     t_bins: tuple = ((5.0, "cold"), (15.0, "cool"), (28.0, "warm"), (99.0, "hot"))

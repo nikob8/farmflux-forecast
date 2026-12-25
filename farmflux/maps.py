@@ -73,7 +73,7 @@ def _features(res="50m"):
     return _FEAT
 
 
-def base(ax, dom: Domain, targets=True, labels=True, lw=1.0):
+def base(ax, dom: Domain, areas=True, labels=True, lw=1.0):
     f = _features()
     ax.set_extent(limits(dom), crs=crs_of(dom))
     ax.add_feature(f["land"], zorder=0)
@@ -85,18 +85,19 @@ def base(ax, dom: Domain, targets=True, labels=True, lw=1.0):
     for sp in ax.spines.values():
         sp.set_edgecolor("#aab2bd")
         sp.set_linewidth(0.8)
-    if targets:
-        draw_targets(ax, dom, labels=labels, lw=lw)
+    if areas:
+        draw_areas(ax, dom, labels=labels, lw=lw)
 
 
-def draw_targets(ax, dom: Domain, labels=True, lw=1.0, color=S.INK):
-    for t in dom.targets:
-        w, e, s, n = t.box
-        lons = np.r_[np.linspace(w, e, 12), np.full(12, e), np.linspace(e, w, 12), np.full(12, w)]
-        lats = np.r_[np.full(12, n), np.linspace(n, s, 12), np.full(12, s), np.linspace(s, n, 12)]
+def draw_areas(ax, dom: Domain, labels=True, lw=1.0, color=S.INK):
+    for t in dom.areas:
+        w, _, _, n = t.box
+        lons, lats = t.outline()
         ax.plot(lons, lats, transform=PC, color="white", lw=lw + 1.4, zorder=6, solid_joinstyle="round")
         ax.plot(lons, lats, transform=PC, color=color, lw=lw, zorder=7, solid_joinstyle="round")
         if labels:
+            if t.circle:                            # inside the circle at its western edge
+                w, n = t.circle[0] - 0.62 * (t.circle[0] - w), t.circle[1] + 0.70 * (n - t.circle[1])
             ax.annotate(t.key, (w, n), xycoords=PC._as_mpl_transform(ax), xytext=(3, -3),
                         textcoords="offset points", ha="left", va="top", fontsize=8.5, fontweight="bold",
                         color=color, zorder=8, path_effects=_HALO)
@@ -111,7 +112,7 @@ def draw_targets(ax, dom: Domain, labels=True, lw=1.0, color=S.INK):
 
 
 def tag(ax, text, sub=None):
-    """Panel label in the lower-left corner, clear of every target box."""
+    """Panel label in the lower-left corner, clear of every flight area."""
     y = 0.03
     if sub:
         ax.text(0.022, y, sub, transform=ax.transAxes, ha="left", va="bottom", fontsize=8, color=S.INK2,
@@ -142,7 +143,11 @@ def hatch(ax, run: Run, mask, hatch="////", sigma=3):
 
 def outline(ax, run: Run, field, level, color, lw=1.0, sigma=3, ls="-", zorder=4):
     x, y = xy(run)
-    f = gaussian_filter(np.nan_to_num(np.asarray(field, "f4")), sigma)
+    a = np.asarray(field, "f4")
+    gone = ~np.isfinite(a)
+    f = gaussian_filter(np.where(gone, 0.0, a), sigma)
+    if gone.any():          # no line where there is no value, for example soil over the sea
+        f = np.where(gone, np.nan, f / np.maximum(gaussian_filter((~gone).astype("f4"), sigma), 1e-3))
     return ax.contour(x, y, f, levels=[level], colors=[color], linewidths=lw, linestyles=[ls], zorder=zorder)
 
 

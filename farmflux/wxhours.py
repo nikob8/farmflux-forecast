@@ -10,7 +10,7 @@ The day figures show three times side by side. This step draws one figure for ev
 * compare_d1_h{HH}      the same field from each model, with the ensemble view
 
 It adds them to brief.json with a block ``wxhours`` that lists the frames and the numbers over
-each target box for the table under the map. It reads only what the pipeline already downloaded.
+each flight area for the table under the map. It reads only what the pipeline already downloaded.
 """
 from __future__ import annotations
 
@@ -94,25 +94,25 @@ def frame_refs(refs: Run, eas: Run | None, t: datetime, out: Path) -> Path:
 
 # ------------------------------------------------------------------ numbers
 def box_numbers(run: Run, dom, t: datetime) -> dict:
-    """Per target box at one hour: what the table under the map shows."""
+    """Per flight area at one hour: what the table under the map shows."""
     out = {}
-    for tg in dom.targets:
-        h = stats.hourly(run, stats.box_mask(run, tg.box), t)
+    for tg in dom.areas:
+        h = stats.hourly(run, stats.area_mask(run, tg), t)
         if h:
             out[tg.key] = {k: round(float(h[k]), 1) for k in BOX_KEYS if h.get(k) is not None and h[k] == h[k]}
     return out
 
 
 def prob_numbers(runs: dict, dom, t: datetime) -> dict:
-    """Per target box at one hour: mean chance over the box, in percent."""
+    """Per flight area at one hour: mean chance over the box, in percent."""
     out = {}
-    for tg in dom.targets:
+    for tg in dom.areas:
         row = {}
         for name, key, field in PROBS:
             run = runs.get(key)
             p = run.raw(field, t) if run is not None else None
             if p is not None:
-                v = float(np.nanmean(p[stats.box_mask(run, tg.box)]))
+                v = float(np.nanmean(p[stats.area_mask(run, tg)]))
                 if v == v:
                     row[name] = round(v, 1)
         if row:
@@ -181,7 +181,7 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3)) -> dict:
                 clock = fmt_local(dom, t, with_day=False)
                 fid = f"wx_d{day}_h{h:02d}"
                 path = add(fid, f"Cloud, ceiling and wind, {label}, {clock}", run.init_label(),
-                           "One model at one hour. The table gives means over each target box.")
+                           "One model at one hour. The table gives means over each flight area.")
                 jobs.append(("wx", dom.key, cycle, t, path, (run.key, run.tag)))
                 frames.append({"h": h, "clock": clock, "time": fmt_local(dom, t), "fig": fid, "boxes": box_numbers(run, dom, t)})
             if frames:
