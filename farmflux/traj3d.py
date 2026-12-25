@@ -1,4 +1,4 @@
-"""Air paths with height: where the air over a area comes from and goes, and how high it travels.
+"""Air paths with height: where the air over an area comes from and goes, and how high it travels.
 
     python -m farmflux.traj3d 2026121512 out/2026121512
 
@@ -367,7 +367,7 @@ def figure(dom: Domain, label: str, back: dict, fwd: dict, when: datetime, out: 
                         color=S.INK, zorder=20, path_effects=halo)
         M.tag(ax, heads[k][0], heads[k][1])
 
-    # height against time, one panel a area, all on the same axes
+    # height against time, one panel per area, all on the same axes
     tb = -np.arange(back["agl"].shape[0]) * DT_MIN / 60.0
     tf = np.arange(fwd["agl"].shape[0]) * DT_MIN / 60.0
     peak = np.nanmax([np.nanmax(back["agl"]) if np.isfinite(back["agl"]).any() else 0,

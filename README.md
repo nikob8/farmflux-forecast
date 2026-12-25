@@ -197,7 +197,7 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 - The fair-weather cumulus flag is a first guess and needs checking against real cases.
 - The Now page is a snapshot from build time. It does not refresh by itself. At night the satellite frames are infrared, where low cloud and fog show poorly.
 - Icing on Days 1 to 3 is an estimate from RRFS, without severity. Layers are above sea level.
-- Few automated tests yet (`tests/` covers the flight plans). Figures use the Inter font when installed, otherwise DejaVu Sans.
+- Few automated tests yet (`tests/` covers the flight plans and the CAMS download). Figures use the Inter font when installed, otherwise DejaVu Sans.
 - Chemistry has no good-day thresholds: the tints only rank the flight areas. GEOS-CF and CAMS often disagree and neither has been checked against measurements here. Model ammonia follows an emission inventory and will not know about a field fertilized yesterday.
 - Air paths follow a single wind level, from a grid of points across each box or from its centre. They are a first look at transport, not a footprint.
 - The satellite check uses the satellite columns as delivered and applies no averaging kernels to the models, so it shows patterns and rough amounts, not a validation. A satellite mean covers only the part of a box the satellite measured. TROPOMI NO2 can come out negative at low sun over snow. Where a region is seen by two TROPOMI passes about 100 minutes apart, the pass that covers more of it comes first and sets the hour the models are shown for.

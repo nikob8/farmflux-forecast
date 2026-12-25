@@ -252,15 +252,15 @@ def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
     for tag, request in jobs:
         if not request["variable"]:
             continue
-        dest = out / f"cams_{tag}.zip"
+        archive = out / f"cams_{tag}.zip"
         print(f"Requesting {tag}: {request['variable']}")
-        client.retrieve(DATASET, request, str(dest))
-        with zipfile.ZipFile(dest) as z:
+        client.retrieve(DATASET, request, str(archive))
+        with zipfile.ZipFile(archive) as z:
             for name in z.namelist():
                 dest = out / f"cams_{tag}_{Path(name).name}"
                 dest.write_bytes(z.read(name))
                 written.append(dest)
-        dest.unlink()
+        archive.unlink()
     (out / "manifest.json").write_text(json.dumps({"run": f"{day}{hour}", "files": [p.name for p in written]}, indent=1))
     return written
 

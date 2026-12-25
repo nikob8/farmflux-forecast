@@ -1,4 +1,4 @@
-"""Forecast air paths from model winds: where the air over a area comes from, and where it goes.
+"""Forecast air paths from model winds: where the air over an area comes from, and where it goes.
 
     python -m farmflux.traj 2026121412 out/2026121412
 
