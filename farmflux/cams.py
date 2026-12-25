@@ -231,6 +231,15 @@ def _known(names: list[str]) -> list[str]:
     return [n for n in names if n in offered]
 
 
+def complete(folder: Path) -> bool:
+    """Whether a run is on disk in full. The list of files is written last, and every file on it must be there."""
+    try:
+        names = json.loads((folder / "manifest.json").read_text())["files"]
+    except (OSError, ValueError, KeyError):
+        return False
+    return bool(names) and all((folder / n).is_file() for n in names)
+
+
 def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
     """Download the lower-48 subset of one CAMS run. Returns the NetCDF files written."""
     if not key():
@@ -685,8 +694,7 @@ def main(argv: list[str]) -> int:
         return 0
     if argv[0] == "fetch-cycle":
         run = run_for(_cycle(argv[1]))
-        # the list of files is written last, so it is there only after a complete download
-        if (CAMS_DIR / f"{run:%Y%m%d%H}" / "manifest.json").exists():
+        if complete(CAMS_DIR / f"{run:%Y%m%d%H}"):
             print(f"The {run:%HZ %-d %b} CAMS run is already on disk, so nothing is asked of the store.")
         else:
             files = fetch(f"{run:%Y%m%d}", f"{run:%H}", CAMS_DIR)

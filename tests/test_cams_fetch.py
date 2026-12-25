@@ -29,7 +29,11 @@ def test_every_file_is_kept():
     try:
         with tempfile.TemporaryDirectory() as d:
             files = cams.fetch("20261224", "00", d)
-            on_disk = {p.name: p.read_text() for p in (Path(d) / "2026122400").iterdir()}
+            folder = Path(d) / "2026122400"
+            on_disk = {p.name: p.read_text() for p in folder.iterdir()}
+            assert cams.complete(folder) and not cams.complete(Path(d) / "2026122300")
+            files[0].unlink()                                    # a kept copy with a file missing is downloaded again
+            assert not cams.complete(folder)
     finally:
         cams.key, cams._client, cams._known = kept
     assert [p.name for p in files] == ["cams_single_data_sfc.nc", "cams_level_data_mlev.nc", "cams_level_data_plev.nc"]
