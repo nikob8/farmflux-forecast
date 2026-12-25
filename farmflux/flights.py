@@ -284,13 +284,8 @@ def fly(plan, pts: dict, path: dict, hours: dict, cycle: datetime, takeoff: date
 
 # --------------------------------------------------------------------- base map
 def base_map(plan, dom, out: Path) -> dict:
-    """Terrain, borders and towns under the science part of the plan. Longitude and latitude are evenly spaced
-    on the picture, so the page can place anything on it from the returned edges."""
-    import cartopy.crs as ccrs
-    import cartopy.io.shapereader as shp
-    import matplotlib.pyplot as plt
-
-    from . import maps as M, style as S
+    """The base map under the science part of the plan."""
+    from . import maps
 
     a, b = plan.work
     names = {w for l in plan.legs if l.code != "PD" and l.t0 >= a - 1 and l.t1 <= b + 1 and l.t0 > 3 for w in (l.a, l.b)}
@@ -301,42 +296,7 @@ def base_map(plan, dom, out: Path) -> dict:
     cx, cy = (min(x) + max(x)) / 2, (min(y) + max(y)) / 2
     half_y = max((max(y) - min(y)) / 2 * 1.22, (max(x) - min(x)) / 2 * 1.22 * c * 0.95, 0.25)
     half_x = max((max(x) - min(x)) / 2 * 1.22, half_y / c * 0.86)
-    w, e, s, n = cx - half_x, cx + half_x, cy - half_y, cy + half_y
-    wide = 8.0
-    fig = plt.figure(figsize=(wide, wide * (n - s) / ((e - w) * c)))
-    ax = fig.add_axes([0, 0, 1, 1], projection=ccrs.PlateCarree())
-    ax.set_extent((w, e, s, n), crs=ccrs.PlateCarree())
-    ax.set_aspect("auto")
-    ax.set_facecolor("#ffffff")
-    try:
-        run = Run("rrfs", datetime(2000, 1, 1, tzinfo=UTC), dom)          # only its grid and terrain are used
-        cmap, norm = S.stepped(["#f4f2ea", "#e6e0cf", "#d3c9b0", "#bdb092", "#a39474"], [0, 60, 150, 300, 600, 1000, 1500, 2200])
-        ax.pcolormesh(run.lon, run.lat, run.orog, cmap=cmap, norm=norm, shading="nearest", zorder=0, rasterized=True)
-    except FileNotFoundError:
-        pass
-    f = M._features()
-    for name in ("ocean", "lakes"):
-        ax.add_feature(f[name], zorder=1)
-    ax.add_feature(f["states"], linewidth=0.9, zorder=2)
-    ax.add_feature(f["countries"], linewidth=1.2, zorder=2)
-    try:
-        shown = []
-        towns = list(shp.Reader(shp.natural_earth("10m", "cultural", "populated_places")).records())
-        for r in sorted(towns, key=lambda r: -(r.attributes.get("POP_MAX") or 0)):
-            lo, la = r.geometry.x, r.geometry.y
-            if not (w + 0.03 * (e - w) < lo < e - 0.16 * (e - w) and s + 0.03 * (n - s) < la < n - 0.03 * (n - s)):
-                continue
-            if any(abs(lo - p) < 0.17 * (e - w) and abs(la - q) < 0.055 * (n - s) for p, q in shown) or len(shown) > 7:
-                continue
-            shown.append((lo, la))
-            ax.plot(lo, la, marker="s", ms=3.2, color="#7b8490", zorder=3)
-            ax.text(lo, la, "  " + r.attributes["NAME"], fontsize=10, color="#6a7380", va="center", zorder=3, clip_on=True)
-    except Exception as e:  # noqa: BLE001
-        print(f"flights: town names left out ({type(e).__name__})")
-    ax.axis("off")
-    fig.savefig(out, dpi=130)
-    plt.close(fig)
-    return {"file": f"flights/{out.name}", "edges": [round(v, 5) for v in (w, e, s, n)], "ratio": round((n - s) / ((e - w) * c), 4)}
+    return {"file": f"flights/{out.name}", **maps.base_map(dom, (cx - half_x, cx + half_x, cy - half_y, cy + half_y), out)}
 
 
 # ------------------------------------------------------------------------ build

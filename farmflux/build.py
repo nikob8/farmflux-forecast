@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import fetch, flightplan, mrms, products, stats, style
+from . import fetch, flightplan, maps, mrms, products, stats, style
 from .config import BRIEF_DOMAINS, CONUS, FLIGHT_WINDOW, N_DAYS, PANEL_HOURS, TH, UTC, Domain, day_date, \
     fmt_local, panel_times, window_times
 from .cube import Run
@@ -149,6 +149,7 @@ def build_domain(dom: Domain, cycle, out: Path, man: dict, ext: dict, rules: dic
             "areas": [{"key": t.key, "name": t.name, "note": t.note, "priority": t.priority, "box": t.box,
                        "circle": t.circle, "wind": asdict(rules[t.key]) if t.key in rules else None}
                         for t in dom.areas],
+            "airports": [list(a) for a in dom.airports], "area_map": maps.area_map(dom, d_out / "area_map.png"),
             "days": [], "figures": [], "table": {}}
 
     # ---- what fell before the model run (the models only know the precipitation after their start).

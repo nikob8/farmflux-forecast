@@ -6,6 +6,7 @@ from pathlib import Path
 
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
+import cartopy.io.shapereader as shp
 import matplotlib.patheffects as pe
 import matplotlib.pyplot as plt
 import numpy as np
@@ -14,7 +15,7 @@ from matplotlib.patches import Rectangle
 from scipy.ndimage import gaussian_filter
 
 from . import style as S
-from .config import Domain, fmt_local
+from .config import UTC, Domain, fmt_local
 from .cube import Run
 
 PC = ccrs.PlateCarree()
@@ -258,3 +259,62 @@ def save(fig, path: Path, dpi=170):
     fig.savefig(path, dpi=dpi)
     plt.close(fig)
     return path
+
+
+# ------------------------------------------------------- base maps the page draws on
+def base_map(dom: Domain, edges, out: Path, town_pt: float = 10, avoid=()) -> dict:
+    """Terrain, borders and towns between the edges (west, east, south, north). Longitude and latitude are evenly
+    spaced on the picture, so the page can place anything on it from the returned edges. No town is named beside the
+    points in ``avoid``, where the page puts names of its own."""
+    w, e, s, n = edges
+    c = np.cos(np.radians((s + n) / 2))
+    wide = 8.0
+    fig = plt.figure(figsize=(wide, wide * (n - s) / ((e - w) * c)))
+    ax = fig.add_axes([0, 0, 1, 1], projection=PC)
+    ax.set_extent((w, e, s, n), crs=PC)
+    ax.set_aspect("auto")
+    ax.set_facecolor("#ffffff")
+    try:
+        run = Run("rrfs", datetime(2000, 1, 1, tzinfo=UTC), dom)          # only its grid and terrain are used
+        cmap, norm = S.stepped(["#f4f2ea", "#e6e0cf", "#d3c9b0", "#bdb092", "#a39474"], [0, 60, 150, 300, 600, 1000, 1500, 2200])
+        ax.pcolormesh(run.lon, run.lat, run.orog, cmap=cmap, norm=norm, shading="nearest", zorder=0, rasterized=True)
+    except FileNotFoundError:
+        pass
+    f = _features()
+    for name in ("ocean", "lakes"):
+        ax.add_feature(f[name], zorder=1)
+    ax.add_feature(f["states"], linewidth=0.9, zorder=2)
+    ax.add_feature(f["countries"], linewidth=1.2, zorder=2)
+    try:
+        shown, taken, k = 0, list(avoid), town_pt / 10
+        towns = list(shp.Reader(shp.natural_earth("10m", "cultural", "populated_places")).records())
+        for r in sorted(towns, key=lambda r: -(r.attributes.get("POP_MAX") or 0)):
+            lo, la = r.geometry.x, r.geometry.y
+            if not (w + 0.02 * (e - w) < lo < e - 0.16 * k * (e - w) and s + 0.03 * (n - s) < la < n - 0.03 * (n - s)):
+                continue
+            if any(abs(lo - p) < 0.17 * k * (e - w) and abs(la - q) < 0.055 * k * (n - s) for p, q in taken) or shown > 7:
+                continue
+            shown += 1
+            taken.append((lo, la))
+            ax.plot(lo, la, marker="s", ms=3.2, color="#7b8490", zorder=3)
+            ax.text(lo, la, "  " + r.attributes["NAME"], fontsize=town_pt, color="#59626e", va="center", zorder=3, clip_on=True)
+    except Exception as err:  # noqa: BLE001
+        print(f"maps: town names left out ({type(err).__name__})")
+    ax.axis("off")
+    fig.savefig(out, dpi=130)
+    plt.close(fig)
+    return {"edges": [round(float(v), 5) for v in (w, e, s, n)], "ratio": round(float((n - s) / ((e - w) * c)), 4)}
+
+
+def area_map(dom: Domain, out: Path, ratio: float = 1.1) -> dict:
+    """The base map under all flight areas of a region. The page draws the areas on it."""
+    we, ea, so, no = dom.extent
+    x = [v for a in dom.areas for v in a.box[:2]] + [p[1] for p in dom.airports]
+    y = [v for a in dom.areas for v in a.box[2:]] + [p[2] for p in dom.airports]
+    c = np.cos(np.radians((min(y) + max(y)) / 2))
+    room = 1.12 if len(dom.areas) > 1 else 1.35
+    half_y = min(max((max(y) - min(y)) / 2, (max(x) - min(x)) / 2 * c * ratio) * room, (no - so) / 2)
+    half_x = min(half_y / (c * ratio), (ea - we) / 2)
+    cx = min(max((min(x) + max(x)) / 2, we + half_x), ea - half_x)
+    cy = min(max((min(y) + max(y)) / 2, so + half_y), no - half_y)
+    return {"file": f"{dom.key}/{out.name}", **base_map(dom, (cx - half_x, cx + half_x, cy - half_y, cy + half_y), out, 15, [p[1:] for p in dom.airports])}

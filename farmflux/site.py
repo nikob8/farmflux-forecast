@@ -44,6 +44,8 @@ def build_site(out: Path, site: Path) -> Path:
     for dom in brief["domains"].values():
         for f in dom["figures"]:
             f["file"] = take(f["file"])
+        if dom.get("area_map"):
+            dom["area_map"]["file"] = take(dom["area_map"]["file"])
     for cur in (brief.get("current") or {}).get("domains", {}).values():
         for fr in cur.get("frames", []):
             fr["file"] = take(fr["file"])

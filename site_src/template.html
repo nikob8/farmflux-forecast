@@ -133,6 +133,11 @@ table.plain th { color: var(--muted); font-weight: 600; font-size: 13px; }
 .flight svg { display: block; width: 100%; height: auto; font-family: var(--body); touch-action: pan-y; }
 .flight .side { position: sticky; top: 108px; }
 .flight .side .paper { max-width: 640px; margin: 0 auto; }
+.where { display: grid; grid-template-columns: minmax(280px, 4fr) minmax(0, 8fr); gap: 18px; align-items: start; }
+.where .paper { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px; max-width: 460px; }
+.where svg { display: block; width: 100%; height: auto; font-family: var(--body); }
+.where .areamap .sub { margin-top: 6px; }
+.where table.plain th, .where table.plain td { padding: 7px 8px; }
 .row.player input[type=range] { max-width: none; }
 .readout { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 6px 14px; font-size: 13px; font-variant-numeric: tabular-nums; min-height: 92px; }
 .readout div span { display: block; color: var(--muted); font-size: 12px; }
@@ -143,7 +148,7 @@ tr.on td { background: var(--panel); }
 table.stop td.c button .two { display: flex; flex-direction: column; align-items: center; line-height: 1.12; font-size: 12px; }
 table.stop td.c button .two small { font-size: 11px; font-weight: 500; }
 ul.notes { margin: 0; padding-left: 18px; font-size: 13.5px; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
-@media (max-width: 900px) { .flight { grid-template-columns: minmax(0, 1fr); } .flight .side { position: static; } }
+@media (max-width: 900px) { .flight { grid-template-columns: minmax(0, 1fr); } .flight .side { position: static; } .where { grid-template-columns: minmax(0, 1fr); } }
 .links { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .links ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .links li span { color: var(--muted); font-size: 13px; }
@@ -185,7 +190,7 @@ const el = (tag, attrs = {}, ...kids) => {
   return n;
 };
 const r0 = (v) => (v == null ? "–" : String(Math.round(v)));
-const f1 = (v) => (v == null ? "–" : v.toFixed(1));
+const f1 = (v) => (v == null ? "–" : v.toFixed(1).replace(/^-0\.0$/, "0.0"));
 const compass = (d) => (d == null ? "" : ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"][Math.round(d / 22.5) % 16]);
 const CAT = ["favorable", "marginal", "unfavorable"];
 const S_SHORT = { frozen: "frozen", thawing: "thaw", dry: "dry", moist: "moist", wet: "wet", "recent precip": "precip" };
@@ -736,16 +741,21 @@ const ramp = (stops, f) => { const x = Math.max(0, Math.min(1, f)) * (stops.leng
 
 function flights() {
   const d = dom(), F = B.flights, plans = F ? F.plans.filter((p) => p.domain === d.key) : [];
-  return [plans.length ? flightCard(d, F, plans) : el("section", { class: "card" }, el("h2", {}, "Flight plans flown through the forecast"),
-    el("p", { class: "sub" }, F && F.plans.length ? `There is no flight plan for ${d.key === "midwest" ? "the " : ""}${d.name} yet. ` : "No flight plan was flown in this build. ", ...addPlan())), areaCard(d)];
+  if (plans.length) return [flightCard(d, F, plans), areaCard(d)];
+  // without a plan the area comes first, and the plans of the other regions are one click away
+  const other = F ? F.plans.filter((p) => B.domains[p.domain]) : [];
+  return [areaCard(d), el("section", { class: "card" }, el("h2", {}, "Flight plans flown through the forecast"),
+    el("p", { class: "sub" }, other.length ? `There is no flight plan for ${d.key === "midwest" ? "the " : ""}${d.name} yet. These plans of other regions are flown through the forecast, with a map that shows where the aircraft is at every moment:` : "No flight plan was flown in this build."),
+    other.length ? el("div", { class: "row" }, other.map((p) => el("button", { class: "btn", type: "button", onclick: () => { Object.assign(st, { dom: p.domain, plan: p.key, area: p.area || st.area }); save(); render(); scrollTo(0, 0); } }, `${B.domains[p.domain].name}: ${p.name} v${p.version}`))) : null,
+    el("p", { class: "sub" }, ...addPlan()))];
 }
 const addPlan = () => ["To add a plan or a new version, put its workbook in the ", el("a", { href: "https://github.com/nikob8/farmflux-forecast/tree/main/flightplans", target: "_blank", rel: "noopener" }, "flightplans folder"),
   ", named like the ones there. The next update of this page flies it, and the wind colors of its area follow from its flux lines."];
 
 function flightCard(d, F, plans) {
-  const p = plans.find((x) => x.key === st.plan) || plans[0];
+  const p = plans.find((x) => x.key === st.plan) || plans.find((x) => x.area === st.area) || plans[0];
   const days = [...new Set(Object.keys(p.runs).map((k) => Number(k.split("_")[0])))], offs = F.takeoffs.filter((h) => Object.keys(p.runs).some((k) => k.endsWith("_" + h)));
-  if (!st.plan && p.area) st.area = p.area;
+  if (st.plan !== p.key) { st.plan = p.key; st.area = p.area || st.area; }      // the first look at a plan opens its area too
   const day = days.includes(st.fday) ? st.fday : days[0], off = offs.includes(st.toff) ? st.toff : (offs.includes(10) ? 10 : offs[0]);
   const pick = (o) => { Object.assign(st, o); save(); render(); };
   const dl = (n) => (d.days.find((x) => x.day === n) || {}).label || "";
@@ -940,6 +950,28 @@ function flightView(d, F, p, path, rec, run) {
     el("div", { class: "flight", style: "margin-top:12px" }, el("div", { class: "side" }, mapBox, el("p", { class: "sub", style: "margin-top:6px" }, "Numbered lines are the flux legs in the order they are flown. Squares are low approaches. The blue arrow is the wind at the aircraft.")), el("div", {}, chart, key)),
     el("div", { class: "scroll", style: "margin-top:12px" }, el("table", { class: "plain", style: "min-width:900px" }, el("thead", {}, el("tr", {}, ["Flux leg", "From and to", "Time", "Height above ground", "Wind at the aircraft", "Angle to the line", "Boundary layer", "Height, % of it", "Cloud and precipitation"].map((q) => el("th", {}, q)))), el("tbody", {}, rows)))];
 }
+// where the flight areas are: the selected one stands out, a click selects another
+function areaMap(d, t) {
+  const m = d.area_map;
+  if (!m) return null;
+  const [w, e, s, n] = m.edges, W = 440, H = Math.round(W * m.ratio), x = (lon) => ((lon - w) / (e - w)) * W, y = (lat) => ((n - lat) / (n - s)) * H;
+  const svg = sv("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `Map of the flight areas, ${t.name} highlighted` }, sv("image", { href: m.file, width: W, height: H, preserveAspectRatio: "none" }));
+  const halo = { stroke: "#fff", "stroke-width": 3.5, "paint-order": "stroke" };
+  for (const a of [...d.areas.filter((q) => q.key !== t.key), t]) {
+    const on = a.key === t.key, x0 = x(a.box[0]), x1 = x(a.box[1]), y0 = y(a.box[3]), y1 = y(a.box[2]);
+    const shape = (attrs) => (a.circle ? sv("ellipse", { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, rx: (x1 - x0) / 2, ry: (y1 - y0) / 2, ...attrs }) : sv("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, ...attrs }));
+    const g = sv("g", { style: on ? "" : "cursor:pointer" }, sv("title", {}, on ? `${a.name}, shown below` : `Show ${a.name}`), shape({ fill: "none", stroke: "#fff", "stroke-width": on ? 7 : 5 }), shape({ fill: on ? "#e8590c" : "#ffffff", "fill-opacity": on ? 0.22 : 0.35, stroke: on ? "#d9480f" : INK2, "stroke-width": on ? 3.5 : 2 }));
+    // the name stands over the box, or inside a circle
+    const tx = (x0 + x1) / 2, ty = a.circle ? y0 + 34 : y0 - 8;
+    g.append(sv("text", { x: tx, y: ty, "text-anchor": "middle", "font-size": on ? 16 : 14, "font-weight": 700, fill: on ? "#a8370a" : INK, ...halo }, on ? a.name : a.key));
+    if (!on) g.addEventListener("click", () => { st.area = a.key; save(); render(); });
+    svg.append(g);
+  }
+  for (const [k, lon, lat] of d.airports || []) svg.append(sv("path", { d: `M${x(lon) - 6},${y(lat)} h12 M${x(lon)},${y(lat) - 6} v12`, stroke: "#fff", "stroke-width": 5 }), sv("path", { d: `M${x(lon) - 5},${y(lat)} h10 M${x(lon)},${y(lat) - 5} v10`, stroke: "#1f5fbf", "stroke-width": 2.4 }),
+    sv("text", { x: x(lon) + 8, y: y(lat) + 14, "font-size": 12, "font-weight": 600, fill: "#1f5fbf", ...halo }, k));
+  return el("div", { class: "areamap" }, el("div", { class: "paper" }, svg),
+    el("p", { class: "sub" }, `The table and the chart below are averages over the orange ${t.circle ? "circle" : "box"}. ` + (d.areas.length > 1 ? "Select another box to switch. " : "") + (d.airports && d.airports.length ? "Blue crosses are airports. " : "") + (B.flights && B.flights.plans.some((p) => p.domain === d.key) ? "" : "Flight lines will appear once there is a flight plan for this region.")));
+}
 function areaCard(d) {
   if (!d.areas.find((t) => t.key === st.area)) st.area = d.areas[0].key;
   const t = d.areas.find((x) => x.key === st.area);
@@ -951,10 +983,11 @@ function areaCard(d) {
       el("td", {}, pill(c.W.cat, `${f1(c.W.ws)} m/s ${compass(c.W.wd)}`)), el("td", {}, r0(c.W.turn) + "°"), el("td", {}, r0(c.hpbl)), el("td", {}, f1(c.T.tmax)), el("td", {}, c.S.cat != null ? pill(c.S.cat, c.S.label) : (c.S.label || "–")), el("td", {}, c.models.map((m) => MODEL[m] || m).join(", ")));
   });
   return el("section", { class: "card" },
-    el("h2", {}, `Average over the flight area, hour by hour: ${t.name}`),
-    el("div", { class: "row" }, seg(d.areas.map((x) => ({ id: x.key, name: x.key })), t.key, (v) => { st.area = v; save(); render(); }, "Flight area"), el("span", { class: "sub" }, t.note + (d.key === "midwest" ? ". The box is a placeholder until the flight plans arrive." : ".")),
-    figure(fig(`meteogram_${t.key}`)),
-    el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Day", "Precip, % of box", "Low cloud", "Wind", "Turning", "PBL, m", "Max temp, °C", "Soil", "Models"].map((h) => el("th", {}, h)))), el("tbody", {}, rows)))));
+    el("h2", {}, `Average over the whole flight area, hour by hour: ${t.name}`),
+    el("div", { class: "row" }, seg(d.areas.map((x) => ({ id: x.key, name: x.key })), t.key, (v) => { st.area = v; save(); render(); }, "Flight area"), el("span", { class: "sub" }, t.note + (d.key === "midwest" ? ". The box is a placeholder until the flight plans arrive." : "."))),
+    el("div", { class: d.area_map ? "where" : "" }, areaMap(d, t),
+      el("div", { class: "scroll" }, el("table", { class: "plain", style: "min-width:640px" }, el("thead", {}, el("tr", {}, ["Day", "Precip, % of box", "Low cloud", "Wind", "Turning", "PBL, m", "Max temp, °C", "Soil", "Models"].map((h) => el("th", {}, h)))), el("tbody", {}, rows)))),
+    figure(fig(`meteogram_${t.key}`)));
 }
 // flight categories use the colours of US aviation charts, not the stoplight colours
 const FC = { VFR: "#2e9e44", MVFR: "#2f6fde", IFR: "#d8433b", LIFR: "#c026d3" };
