@@ -28,7 +28,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 100     # a normal build takes about 35 minutes; a slow CAMS queue can add 20, waiting for a GFS run that is still arriving up to 40
+    # A normal build takes 20 to 45 minutes. The download steps from NASA and Copernicus have their own limits below: when
+    # one runs out, that step is stopped, its panels are left out and the build goes on.
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -77,6 +79,8 @@ jobs:
       # and brings the kept CAMS ammonia columns up to date. Without the secrets it prints a note and the check is left out.
       # When the store has not delivered after 8 minutes, the request stays in its queue and the next build collects it.
       - name: Download TROPESS ammonia
+        timeout-minutes: 20
+        continue-on-error: true
         env:
           EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
@@ -91,6 +95,8 @@ jobs:
           restore-keys: smap-v1-
       # Sees the Earthdata token. Without the secret it prints a note and the measured soil moisture is left out.
       - name: Download SMAP soil moisture
+        timeout-minutes: 12
+        continue-on-error: true
         env:
           EARTHDATA_TOKEN: ${{ secrets.EARTHDATA_TOKEN }}
         run: python -m farmflux.smap fetch || echo "SMAP download failed, continuing without the measured soil moisture"
@@ -112,6 +118,8 @@ jobs:
           restore-keys: camsday-v1-${{ env.TODAY }}-
       # Sees the ADS key. Without the secret it prints a note and CAMS is left out.
       - name: Download CAMS
+        timeout-minutes: 22
+        continue-on-error: true
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
         run: |
@@ -128,6 +136,8 @@ jobs:
           key: camsemis-v1-${{ env.EMIS_MONTH }}-${{ github.run_id }}
           restore-keys: camsemis-v1-${{ env.EMIS_MONTH }}-
       - name: Download the CAMS emission inventory
+        timeout-minutes: 20
+        continue-on-error: true
         env:
           ADS_API_KEY: ${{ secrets.ADS_API_KEY }}
         run: python -m farmflux.camsemis fetch-cycle "$CYCLE" || echo "CAMS emission inventory failed, continuing"

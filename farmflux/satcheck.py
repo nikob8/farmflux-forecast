@@ -534,15 +534,21 @@ def cams_columns(folder: Path) -> dict | None:
     return out
 
 
-def fetch_cams(day: datetime) -> Path | None:
+CAMS_WAIT = 6.0          # minutes a build waits for the CAMS fields of the check, all requests together
+
+
+def fetch_cams(day: datetime, minutes: float = CAMS_WAIT) -> Path | None:
     """Download the few CAMS fields the check needs from the 00 UTC run of ``day``. Needs the ADS key."""
+    import time
+
     from . import cams as C
+    from .nh3check import is_ours
 
     if not C.key():
         print("No ADS_API_KEY in the environment, so the satellite check goes without CAMS.")
         return None
     try:
-        client = C._client()
+        store = C.api()
     except C.StoreDown as e:
         print(f"{e} The satellite check goes without CAMS.")
         return None
@@ -563,12 +569,23 @@ def fetch_cams(day: datetime) -> Path | None:
     jobs = [("single", {**base, "variable": single}),
             ("plev", {**base, "variable": ["nitrogen_dioxide"], "pressure_level": levels}),
             ("mlev", {**base, "variable": ["nitrogen_dioxide"], "model_level": [C.SURFACE_MODEL_LEVEL]})]
+    # When the forecast just before this is still stuck in the queue, more requests would only join it there. The
+    # request of the ammonia check does not count: it may wait for hours while others pass.
+    stuck = [j for j in C.waiting(store) if not is_ours(j["request"]) and not any(C.same_request(j["request"], r) for _, r in jobs)]
+    if stuck:
+        print(f"The store still has {len(stuck)} CAMS request(s) of this account in its queue, so the satellite check goes without CAMS.")
+        return None
+    end = time.monotonic() + minutes * 60
     for tag, request in jobs:
         if not request["variable"]:
             continue
         dest = folder / f"cams_{tag}.zip"
-        print(f"Requesting {tag}: {request['variable']}")
-        client.retrieve(C.DATASET, request, str(dest))
+        print(f"Requesting {tag}: {request['variable']}", flush=True)
+        try:
+            C.deliver(store, request, dest, end)
+        except C.StoreSlow as e:
+            print(f"{e} The satellite check goes without CAMS.")
+            return None
         with zipfile.ZipFile(dest) as z:
             for name in z.namelist():
                 (folder / f"cams_{tag}_{Path(name).name}").write_bytes(z.read(name))

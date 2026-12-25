@@ -145,6 +145,13 @@ def check() -> int:
 # updated. A build now gives the store a few minutes and then goes on without CAMS.
 RETRY_TRIES = 5                       # tries of one call to the store before the client gives up
 RETRY_WAIT = 60                       # seconds between those tries, and the longest pause between two looks at a waiting request
+# A request can also be taken by a store that is up and then wait in its queue. On 25 Dec 2026 one waited for 99
+# minutes, until GitHub stopped the build. The usual time is one to two minutes.
+FETCH_WAIT = 10.0                     # minutes a build waits for the CAMS run, all requests together
+
+
+class StoreSlow(RuntimeError):
+    """The store has a request in its queue and did not finish it in the time given."""
 
 
 class StoreDown(RuntimeError):
@@ -189,7 +196,7 @@ def waiting(a=None) -> list[dict]:
     [{"id", "status", "created", "request"}].
 
     The store lets only a few requests wait at once and refuses new ones beyond that, so a request
-    must never be left waiting without a note of it (see ``nh3check.collect_cams``)."""
+    must never be left waiting and then asked for again (see ``asked_before`` and ``nh3check.collect_cams``)."""
     a = a or api()
     out = []
     for rid in a.get_jobs(limit=100, sortby="created", status=["accepted", "running"]).request_ids:
@@ -203,6 +210,56 @@ def waiting(a=None) -> list[dict]:
         out.append({"id": rid, "status": str(j.get("status")), "created": str(j.get("created", "")),
                     "request": dict(((j.get("metadata") or {}).get("request") or {}).get("ids") or {})})
     return out
+
+
+def same_request(a: dict, b: dict) -> bool:
+    """Whether two requests ask for the same fields, however the store writes one of them back."""
+    def norm(v) -> tuple:
+        return () if v is None else tuple(sorted(str(x) for x in ([v] if isinstance(v, (str, int, float)) else v)))
+    return all(norm(a.get(k)) == norm(b.get(k))
+               for k in ("date", "time", "leadtime_hour", "variable", "model_level", "pressure_level"))
+
+
+def asked_before(a, request: dict):
+    """The same request among the newest ones of this account, finished or still waiting, or None. A build that was
+    stopped or that stopped waiting leaves its request at the store: this picks it up instead of asking again."""
+    found = {}
+    for rid in a.get_jobs(limit=30, sortby="-created", status=["accepted", "running", "successful"]).request_ids:
+        try:
+            remote = a.get_remote(rid)
+            j = remote.json
+        except Exception:  # noqa: BLE001  (one that cannot be read is no help)
+            continue
+        ids = ((j.get("metadata") or {}).get("request") or {}).get("ids") or {}
+        if str(j.get("processID")) == DATASET and same_request(ids, request):
+            found.setdefault("ready" if j.get("status") == "successful" else "waiting", []).append(remote)
+    return found["ready"][0] if "ready" in found else found["waiting"][-1] if "waiting" in found else None
+
+
+def deliver(a, request: dict, dest: Path, end: float, sleep=time.sleep, clock=time.monotonic) -> None:
+    """Bring one request to the file ``dest``. Raises ``StoreSlow`` when it is not finished at ``end`` (a time of
+    ``clock``); the request then stays at the store, and the next build picks it up."""
+    remote = asked_before(a, request)
+    if remote is not None:
+        print(f"   an earlier build already asked for this (request {remote.request_id[:8]}, {remote.status})", flush=True)
+        if remote.status == "successful":
+            try:
+                remote.download(str(dest))
+                return
+            except Exception as e:  # noqa: BLE001  (results are kept for a limited time)
+                print(f"   its result can no longer be downloaded ({type(e).__name__}), asking again")
+                remote = None
+    if remote is None:
+        remote = a.submit(DATASET, request)
+    pause = 2.0
+    while not remote.results_ready:                # raises when the store failed or refused the request
+        left = end - clock()
+        if left <= 0:
+            raise StoreSlow(f"The Copernicus store has not finished request {remote.request_id[:8]} in the time a build waits "
+                            f"for it ({remote.status}). The next build picks it up.")
+        sleep(min(pause, left))
+        pause = min(pause * 1.5, 20.0)
+    remote.download(str(dest))
 
 
 def show_queue() -> int:
@@ -240,16 +297,18 @@ def complete(folder: Path) -> bool:
     return bool(names) and all((folder / n).is_file() for n in names)
 
 
-def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
-    """Download the lower-48 subset of one CAMS run. Returns the NetCDF files written."""
+def fetch(day: str, hour: str, out: str | Path, minutes: float = FETCH_WAIT) -> list[Path]:
+    """Download the lower-48 subset of one CAMS run. Returns the NetCDF files written, or [] when the store did not
+    deliver within ``minutes``."""
     if not key():
         print("No ADS_API_KEY in the environment, so CAMS is left out.")
         return []
     try:
-        client = _client()
+        store = api()
     except StoreDown as e:
         print(f"{e} CAMS is left out.")
         return []
+    end = time.monotonic() + minutes * 60
     out = Path(out) / f"{day}{hour}"
     out.mkdir(parents=True, exist_ok=True)
     date = f"{day[:4]}-{day[4:6]}-{day[6:8]}"
@@ -262,8 +321,12 @@ def fetch(day: str, hour: str, out: str | Path) -> list[Path]:
         if not request["variable"]:
             continue
         archive = out / f"cams_{tag}.zip"
-        print(f"Requesting {tag}: {request['variable']}")
-        client.retrieve(DATASET, request, str(archive))
+        print(f"Requesting {tag}: {request['variable']}", flush=True)
+        try:
+            deliver(store, request, archive, end)
+        except StoreSlow as e:
+            print(f"{e} CAMS is left out of this build.")
+            return []
         with zipfile.ZipFile(archive) as z:
             for name in z.namelist():
                 dest = out / f"cams_{tag}_{Path(name).name}"

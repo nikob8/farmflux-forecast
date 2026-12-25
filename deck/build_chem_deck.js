@@ -266,7 +266,7 @@ function particleTitle(dom, day, lead) {
   ]);
   card(MX + colw + 0.5, "Limits and next steps", [
     cams ? "Two chemistry models, neither checked against measurements here. Where they differ, treat the amount as uncertain."
-      : "One chemistry model in this deck. ECMWF CAMS is added when the build has the Atmosphere Data Store key.",
+      : "One chemistry model in this deck. ECMWF CAMS had not arrived from the Copernicus store when the deck was made.",
     "Model ammonia follows an emission inventory with a seasonal cycle. It will not know about a field fertilized yesterday.",
     "Air paths follow one wind level, with no vertical motion or spreading. They are a first look, not a HYSPLIT or STILT run.",
     "There are no good-day thresholds for chemistry yet. The tints only rank the flight areas.",
