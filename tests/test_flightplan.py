@@ -16,7 +16,7 @@ import openpyxl  # noqa: E402
 from openpyxl.styles import PatternFill  # noqa: E402
 
 from farmflux import flightplan as fp  # noqa: E402
-from farmflux.config import CALIFORNIA, VIRGINIA, WindRule  # noqa: E402
+from farmflux.config import BRIEF_DOMAINS, CALIFORNIA, PLAN_GUESSES, VIRGINIA, WIND_ESTIMATES, PlanGuess, WindRule  # noqa: E402
 
 GRAY = PatternFill("solid", fgColor="FFBFBFBF")
 
@@ -110,6 +110,50 @@ def test_wind_rule():
     assert [r.off(d) for d in (80.0, 260.0, 350.0, 110.0, 245.0)] == [0, 0, 90, 30, 15]
     one = WindRule(best=(10.0,))
     assert [one.off(d) for d in (350.0, 190.0)] == [20, 180]              # a single best direction is one-sided
+
+
+def test_guess_for_the_speed():
+    """The low legs are timed at the given speed; the transits and every height stay as they are."""
+    with tempfile.TemporaryDirectory() as d:
+        f = simple(Path(d))
+        plain, slow = fp.read(f), fp.read(f, PlanGuess(why="slower", knots=105.0))
+    assert not plain.guesses and slow.guesses[0].startswith("slower. The whole flight is ")
+    assert np.isclose(slow.legs[0].t1, 6) and np.isclose(slow.legs[-1].t1 - slow.legs[-1].t0, 6)      # to and from the line
+    assert [round(l.move) for l in slow.flux] == [12, 12] and [round(l.move) for l in plain.flux] == [6, 6]
+    assert np.isclose(slow.minutes, 36, atol=0.2) and "12 minutes longer" in slow.guesses[0]
+    assert [l.level0 for l in slow.legs] == [l.level0 for l in plain.legs]
+
+
+def test_guess_for_a_wait():
+    """Unexplained spare minutes are dropped only at the waypoint that is named, and only without a spiral there."""
+    rows = [("KAAA", None, None, None, 0, None), ("SOUTH", 1000, 21, 6, 6, None), ("NORTH", 1000, 21, 15, 21, None),
+            ("SOUTH", 1000, 21, 15, 36, None), ("SOUTH", "ABL", None, 5, 41, "spiral"), ("KAAA", 0, 21, 6, 47, None)]
+    points = [("KAAA", 36.0, -119.94), ("SOUTH", 36.0, -119.5), ("NORTH", 36.35, -119.5)]
+    with tempfile.TemporaryDirectory() as d:
+        f = workbook(Path(d), "FF Wait v1", rows, points, shaded=(1, 2))
+        asis = fp.read(f)
+        north, south = (fp.read(f, PlanGuess(why="left over", no_wait=(n,))) for n in ("NORTH", "SOUTH"))
+    assert asis.minutes == 47 and any("NORTH" in r for r in asis.remarks)
+    assert np.isclose(north.minutes, 38, atol=0.2) and "9 minutes shorter" in north.guesses[0]
+    assert south.minutes == 47 and not south.guesses
+
+
+def test_guesses_name_plans_that_exist():
+    plans = {f"{p.name} v{p.version}": p for p in fp.load_all()}
+    for name in PLAN_GUESSES:
+        assert name not in plans or plans[name].guesses, f"the guess for {name} changes nothing: delete it"
+    for p in plans.values():
+        assert 195 < p.flux_knots < 230, f"{p.name}: flux legs at {p.flux_knots:.0f} knots"
+
+
+def test_order_of_wind_directions():
+    """An estimate gives way to a flight plan."""
+    rules = fp.wind_rules()
+    assert {a.key for d in BRIEF_DOMAINS for a in d.areas} == set(rules)
+    assert {k for k, r in rules.items() if r.estimate} == set(WIND_ESTIMATES) - {p.region()[1].key for p in fp.load_all()}
+    assert not any(rules[k].estimate for k in ("SAC", "SJV", "IMP"))
+    for r in WIND_ESTIMATES.values():
+        assert abs(r.best[0] - r.best[1]) == 180
 
 
 def test_circle_area():

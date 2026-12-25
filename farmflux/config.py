@@ -77,6 +77,7 @@ class WindRule:
     good_within: float = 30.0
     poor_beyond: float = 60.0
     source: str = "set by hand"
+    estimate: bool = False       # a stand-in until a flight plan or a flight scientist says otherwise
 
     def off(self, wd: float) -> float:
         """Degrees between a wind direction and the nearest best direction."""
@@ -164,8 +165,51 @@ CHEM_DOMAINS = (MIDWEST, CALIFORNIA)              # chemistry, air paths and sat
 # Best wind directions per flight area, by area key, for example
 #     "SJV": WindRule(best=(340, 160), good_within=30, poor_beyond=60, source="flight scientist, January 2027"),
 # An area listed here uses these values. An area that is not listed takes them from its flight plan: the wind that
-# crosses the flux lines at a right angle is best (see flightplan.py). An area with neither has no wind color.
+# crosses the flux lines at a right angle is best (see flightplan.py). An area with neither uses its estimate below.
 WIND_RULES: dict[str, WindRule] = {}
+
+# Estimates for the areas without a flight plan. Flux lines are normally laid across the usual wind, so the estimate
+# is the axis with the most hours within 30 degrees of it, in both directions, rounded to 10 degrees. It comes from
+# hourly winds of 2 m/s or more between 10 am and 4 pm local time at two airports in or next to each area (Iowa
+# Environmental Mesonet archive, 2017 to 2026), in spring for the Midwest and in late winter for Virginia. In the
+# three California areas the same method lands 16 to 20 degrees from the directions their flight plans give. These
+# winds scatter: only 54 to 61 percent of the hours lie within 30 degrees of the estimate. A flight plan or an entry
+# in WIND_RULES replaces an estimate.
+_USUAL = "estimate from the usual daytime wind"
+WIND_ESTIMATES: dict[str, WindRule] = {
+    "ND": WindRule(best=(170.0, 350.0), source=_USUAL, estimate=True),    # Fargo, Grand Forks
+    "NE": WindRule(best=(170.0, 350.0), source=_USUAL, estimate=True),    # Grand Island, Lincoln
+    "KS": WindRule(best=(180.0, 0.0), source=_USUAL, estimate=True),      # Hays, Dodge City
+    "AR": WindRule(best=(200.0, 20.0), source=_USUAL, estimate=True),     # Jonesboro, Stuttgart
+    "VA": WindRule(best=(230.0, 50.0), source=_USUAL, estimate=True),     # Langley, Newport News
+}
+
+
+@dataclass(frozen=True)
+class PlanGuess:
+    """How to fly one version of a flight plan where its workbook leaves a question open.
+
+    ``knots`` replaces the times of every leg that is not a transit by distance over this speed. ``no_wait`` names
+    waypoints whose spare minutes are dropped when nothing in the plan explains them (a spiral or a low approach).
+    ``why`` is shown on the page.
+    """
+    why: str
+    knots: float | None = None
+    no_wait: tuple[str, ...] = ()
+
+
+# By plan name and version, so that a new version is read as it is written. Delete an entry once the question behind
+# it is answered: the plan is then flown with the times of its workbook.
+PLAN_GUESSES: dict[str, PlanGuess] = {
+    "Sac Valley v2": PlanGuess(
+        knots=210.0,
+        why="The workbook gives the low legs the speed of the transits, about 325 knots. The plan's notes say 200 to "
+            "220 knots, so everything between the two transits is flown at 210 knots here"),
+    "Imperial v2": PlanGuess(
+        no_wait=("FREMEN",),
+        why="The second leg from MOADIB to FREMEN has 9 minutes more than its distance needs. They look left over from "
+            "the spiral at FREMEN earlier in the flight, so they are dropped here"),
+}
 
 
 # ---------------------------------------------------------------- time helpers
@@ -223,7 +267,7 @@ class Thresholds:
     # coarse global models have no ceiling: use low cloud cover alone
     c_coarse_green: float = 25.0
     c_coarse_red: float = 60.0
-    # W: the color is the wind direction against the flux lines of each area (WIND_RULES above). Wind speed and
+    # W: the color is the wind direction against the flux lines of each area (see WindRule above). Wind speed and
     # gusts are shown as numbers without a judgement. A speed limit for flight safety goes here once the pilots
     # name one (m/s, None = no limit): hourly mean boundary-layer wind, and gusts at 10 m.
     w_speed_limit: float | None = None

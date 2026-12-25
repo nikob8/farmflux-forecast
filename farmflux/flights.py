@@ -443,7 +443,8 @@ def build(cycle: datetime, out: Path, days=(1, 2, 3)) -> dict | None:
                 "key": p.key, "name": p.name, "version": p.version, "source": p.file, "domain": dom.key,
                 "area": area.key if area else None, "flux_legs": len(p.flux), "minutes": round(p.minutes),
                 "best_wind": list(rule.best) if rule else None, "limits": [rule.good_within, rule.poor_beyond] if rule else None,
-                "flux_knots": round(p.flux_knots) if p.flux else None, "remarks": p.remarks, "file": f"flights/{p.key}.json", "runs": runs})
+                "flux_knots": round(p.flux_knots) if p.flux else None, "remarks": p.remarks,
+                "guesses": p.guesses, "file": f"flights/{p.key}.json", "runs": runs})
             print(f"flights: {p.name} v{p.version}, {len(runs)} runs, flux legs favorable/marginal/unfavorable at 10 am: "
                   + ", ".join(f"Day {d} {'/'.join(map(str, runs[f'{d}_10']['cats']))}" for d in days if f"{d}_10" in runs), flush=True)
     brief["flights"] = block if block["plans"] else None

@@ -69,6 +69,9 @@ View the site with `python -m http.server -d site 8000`.
 5. Commit the file. The next build flies it. The plan is matched to the flight area that holds most of its flux legs, and
    the wind colours of that area follow from its flux lines. To set a direction by hand, or to change the limits of 30° and
    60° for one area, add a line to `WIND_RULES` in `farmflux/config.py`; it wins over the plan.
+6. If the workbook leaves a question open, `PLAN_GUESSES` in `farmflux/config.py` can hold an educated guess for that version
+   (a speed for the low legs, or a waypoint whose spare minutes are dropped). The page shows it as an estimate. Delete the
+   entry once the question is answered: the plan is then flown with the times of its workbook. A new version starts without one.
 
 The repository is public, so remove names from the file properties of a workbook before adding it.
 
@@ -186,7 +189,8 @@ switched on once under Settings, Pages, Source: GitHub Actions. The page carries
 
 ## Known limits of this first version
 
-- The Midwest flight areas are rough rectangles until their flight plans arrive. The best wind direction of an area comes from its flight plan, so the Midwest areas and Virginia have no wind colour yet.
+- The Midwest flight areas are rough rectangles until their flight plans arrive. The best wind direction of an area comes from its flight plan. The Midwest areas and Virginia have none yet, so theirs is an estimate (`WIND_ESTIMATES`): the axis closest to most daytime winds of 2017 to 2026 at two airports in each area. A flight plan replaces it. These winds scatter, so an estimate is good to about 20° at best.
+- Two flight plans are flown with an educated guess (`PLAN_GUESSES`): Sac Valley v2 at 210 knots between its transits, and Imperial v2 without 9 spare minutes at FREMEN. The page says so above the flight.
 - The flight view uses planned leg times, not a performance model: wind does not change the ground speed. Heights between waypoints are filled in with ordinary climb and descent rates. The fields are hourly on a 3 km grid with 14 pressure levels up to 600 hPa, so a cloud edge or a wind shift can be off by several miles or many minutes.
 - Precipitation is the model total of rain, snow, sleet and freezing rain (liquid equivalent); the types are not separated yet.
 - T is a number with no judgement. S is favorable when the soil is thawing or moist (a first guess from the forecaster's guidance, thresholds in `farmflux/config.py`). The day's headline counts P, C and W only.

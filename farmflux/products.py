@@ -440,7 +440,8 @@ def meteogram(area: Area, dom: Domain, cycle, series: dict, out: Path, days=(1, 
     ax.set_yticks([0, 90, 180, 270, 360], ["N", "E", "S", "W", "N"])
     ax.set_ylabel("Wind\nfrom", fontsize=8.5)
     if rule is not None:
-        note(ax, "green: the wind crosses the flux lines well   red: it blows along them")
+        note(ax, "green: within reach of the estimated best direction   red: far from it" if rule.estimate else
+             "green: the wind crosses the flux lines well   red: it blows along them")
     # 5 boundary layer
     ax = axs[4]
     ax.plot(x, main["hpbl"], color=cm, lw=2, zorder=3)

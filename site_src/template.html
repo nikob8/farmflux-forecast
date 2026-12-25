@@ -63,6 +63,7 @@ main { padding: 22px 0 60px; display: flex; flex-direction: column; gap: 22px; }
 .seg button:disabled { opacity: .4; cursor: default; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .sub { color: var(--muted); font-size: 13.5px; max-width: 75ch; }
+.est { font-size: 13.5px; max-width: 90ch; padding: 9px 12px; border-radius: 6px; background: var(--panel); border: 1px dashed var(--frame); }
 .scroll { overflow-x: auto; }
 /* stoplight table */
 table.stop { border-collapse: separate; border-spacing: 3px; font-variant-numeric: tabular-nums; min-width: 900px; width: 100%; }
@@ -227,11 +228,13 @@ function statusBtn(cat, text, soft, split, label, key) {
 const weatherOnly = (d) => `${d.name} is the area for test flights, so it has the weather products only. Chemistry, trajectories and the satellite checks cover the Midwest and California.`;
 // how the wind column gets its color, area by area
 const deg3 = (v) => String(Math.round(v) % 360).padStart(3, "0") + "°";
+const listed = (a) => a.join(", ").replace(/, ([^,]*)$/, " and $1");
 const windWords = (d) => {
-  const has = d.areas.filter((t) => t.wind), none = d.areas.filter((t) => !t.wind);
+  const has = d.areas.filter((t) => t.wind), none = d.areas.filter((t) => !t.wind), est = has.filter((t) => t.wind.estimate);
   const best = (t) => t.wind.best.map((b) => `${compass(b)} ${deg3(b)}`).join(" or ");
   return (has.length ? `W is colored by wind direction, with limits for each area: green within ${has[0].wind.good_within}° of the best direction, red more than ${has[0].wind.poor_beyond}° off. Best from ` + has.map((t) => `${best(t)} for ${t.key}${t.wind.good_within !== has[0].wind.good_within || t.wind.poor_beyond !== has[0].wind.poor_beyond ? ` (green within ${t.wind.good_within}°, red beyond ${t.wind.poor_beyond}°)` : ""}`).join(", ") + ". " : "")
-    + (none.length ? `${none.map((t) => t.key).join(", ").replace(/, ([^,]*)$/, " and $1")} ${none.length > 1 ? "have" : "has"} no wind color yet, because no flight plan or best direction is set.` : "");
+    + (est.length ? `The best direction${est.length > 1 ? "s" : ""} for ${listed(est.map((t) => t.key))} ${est.length > 1 ? "are estimates" : "is an estimate"} from the usual daytime wind there, until a flight plan or a flight scientist sets ${est.length > 1 ? "them" : "it"}. ` : "")
+    + (none.length ? `${listed(none.map((t) => t.key))} ${none.length > 1 ? "have" : "has"} no wind color yet, because no flight plan or best direction is set.` : "");
 };
 
 function overview() {
@@ -260,7 +263,7 @@ function overview() {
       const cb = c.C.cu ? el("button", { type: "button", class: "scu" + (st.cell === key ? " sel" : ""), title: `${w}fair-weather cumulus flag, low cloud ${r0(c.C.lcc)}%`, onclick: () => { st.cell = st.cell === key ? null : key; render(); } }, "Cu")
         : statusBtn(c.C.cat, r0(c.C.lcc), soft, c.C.split, `${w}clouds ${CAT[c.C.cat] || "no data"}, low cloud ${r0(c.C.lcc)}%`, key);
       tr.append(cellTd(1, cb));
-      tr.append(cellTd(2, statusBtn(c.W.cat, el("span", { class: "two" }, compass(c.W.wd) + (c.W.split && c.W.cat != null ? "?" : ""), el("small", {}, r0(c.W.ws))), soft, false, `${w}wind from ${compass(c.W.wd)}, ${f1(c.W.ws)} m/s, ${t.wind ? `${CAT[c.W.cat] || "no data"}: ${r0(c.W.off)}° from the best direction for the flux lines` : "no best direction set for this area"}`, key)));
+      tr.append(cellTd(2, statusBtn(c.W.cat, el("span", { class: "two" }, compass(c.W.wd) + (c.W.split && c.W.cat != null ? "?" : ""), el("small", {}, r0(c.W.ws))), soft, false, `${w}wind from ${compass(c.W.wd)}, ${f1(c.W.ws)} m/s, ${t.wind ? `${CAT[c.W.cat] || "no data"}: ${r0(c.W.off)}° from the ${t.wind.estimate ? "estimated best direction" : "best direction for the flux lines"}` : "no best direction set for this area"}`, key)));
       tr.append(cellTd(3, statusBtn(null, c.T.tmax == null ? "–" : r0(c.T.tmax) + "°", false, false, `${w}maximum temperature ${f1(c.T.tmax)} °C (no judgement)`, key)));
       tr.append(cellTd(4, statusBtn(c.S.cat ?? null, S_SHORT[c.S.label] || "–", soft, false, `${w}soil ${c.S.label || "no data"}${c.S.cat != null ? ", " + CAT[c.S.cat] : ""}`, key)));
     }
@@ -313,7 +316,7 @@ function detail() {
     el("dl", {},
       el("div", {}, el("dt", {}, "Precipitation"), el("dd", {}, pill(c.P.cat), ` on ${r0(c.P.share)}% of the box, mean ${f1(c.P.rain_mm)} mm liquid equivalent` + (c.P.refs != null ? `, REFS chance ${r0(c.P.refs)}%` : "") + (c.P.spc ? `, SPC ${c.P.spc}` : ""))),
       el("div", {}, el("dt", {}, "Clouds"), el("dd", {}, pill(c.C.cat), ` low cloud ${r0(c.C.lcc)}%` + (c.C.ceil3 != null ? `, ceilings under 3,000 ft over ${r0(c.C.ceil3)}%` : "") + (c.C.cu ? ", fair-weather cumulus flag" : ""))),
-      el("div", {}, el("dt", {}, "Wind"), el("dd", {}, t.wind ? pill(c.W.cat) : null, ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}` + (c.W.off != null ? `, ${r0(c.W.off)}° from the best direction (${t.wind.best.map(deg3).join(" or ")})` : ", no best direction set for this area") + `, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
+      el("div", {}, el("dt", {}, "Wind"), el("dd", {}, t.wind ? pill(c.W.cat) : null, ` ${f1(c.W.ws)} m/s from ${compass(c.W.wd)}` + (c.W.off != null ? `, ${r0(c.W.off)}° from the ${t.wind.estimate ? "estimated " : ""}best direction (${t.wind.best.map(deg3).join(" or ")})` : ", no best direction set for this area") + `, turning ${r0(c.W.turn)}°` + (c.W.gust != null ? `, gusts ${r0(c.W.gust)} m/s` : ""))),
       el("div", {}, el("dt", {}, "Temperature"), el("dd", {}, `${c.T.label || "–"}, maximum ${f1(c.T.tmax)} °C` + (c.T.tsoil != null ? `, soil ${f1(c.T.tsoil)} °C` : ""))),
       el("div", {}, el("dt", {}, "Soil"), el("dd", {}, `${c.S.label || "–"}` + (c.S.cat != null ? ` (${CAT[c.S.cat]})` : "") + (c.S.tsoil_max != null ? `, soil up to ${f1(c.S.tsoil_max)} °C` : "") + (c.S.tsoil_before != null ? `, coldest ${f1(c.S.tsoil_before)} °C in the 12 h before` : "") + (c.S.soilw != null ? `, moisture ${c.S.soilw.toFixed(2)} m³/m³` : "") + (c.S.rain_prior != null || c.S.rain_obs != null ? ", precipitation before it: " + (c.S.rain_obs != null ? `${f1(c.S.rain_obs)} mm measured in the ${c.S.obs_hours} h before the model run and ${f1(c.S.rain_prior ?? 0)} mm forecast in the ${c.S.prior_hours} h after it` : `${f1(c.S.rain_prior)} mm forecast in the ${c.S.prior_hours} h after the model run`) : "")))),
     rows.length ? el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Model", "Precip, % of box", "Low cloud, %", "Ceiling < 3,000 ft, %", "Wind, m/s", "From", "Turning, °", "PBL, m", "Max temp, °C"].map((h) => el("th", {}, h)))), el("tbody", {}, rows))) : null);
@@ -765,10 +768,11 @@ function flightCard(d, F, plans) {
       seg(offs.map((h) => ({ id: h, name: hourName(h) })), off, (v) => pick({ toff: v }), "Take-off"), el("span", { class: "sub" }, "take-off, local time")),
     el("div", { class: "scroll" }, el("table", { class: "plain glance", style: "min-width:760px" }, el("thead", {}, el("tr", {}, el("th", {}, `Take-off ${hourName(off)}`), ...days.map((n) => el("th", {}, `Day ${n} · ${dl(n)}`)))), el("tbody", {}, glance))),
     el("p", { class: "sub" }, `The colored numbers count the flux legs by wind direction: green within ${p.limits ? p.limits[0] : 30}° of crossing the line at a right angle, yellow up to ${p.limits ? p.limits[1] : 60}°, red closer to blowing along it. ${best}`),
+    p.guesses && p.guesses.length ? el("p", { class: "est" }, el("b", {}, "Estimate in this draft, to be confirmed. "), p.guesses.join(". ") + ".") : null,
     host,
     el("details", {}, el("summary", {}, "How the plan was read, and how to add one"), el("ul", { class: "notes" },
       el("li", {}, "PD is flown at 20,000 ft above sea level, MIN at 50 ft and ABL at 10,000 ft above the ground. Other heights are feet above the ground. The charts leave out the transits."),
-      el("li", {}, "Times are the ones in the workbook. Climbs start right after a waypoint and descents end at the next one, at 1,500 ft per minute or faster when the plan leaves less time."),
+      el("li", {}, (p.guesses && p.guesses.length ? "Apart from the estimate above, times" : "Times") + " are the ones in the workbook. Climbs start right after a waypoint and descents end at the next one, at 1,500 ft per minute or faster when the plan leaves less time."),
       el("li", {}, "Extra time in a leg to a low approach is spent at the airport, with the low pass at its end."),
       ...p.remarks.map((r) => el("li", {}, r.charAt(0).toUpperCase() + r.slice(1) + ".")), el("li", {}, ...addPlan()))));
 }
@@ -1088,7 +1092,7 @@ function method() {
     ["S", `Soil temperature and water near 5 cm, and the precipitation before 1 pm on the day: measured from ${th.s_precip_lookback_h} h before 1 pm on Day 1 up to the model run, forecast after it`, `thawing (at or below ${th.s_frozen_c} °C in the ${th.s_thaw_lookback_h} h before, above ${th.s_thaw_c} °C in the window), or unfrozen with soil water of ${th.s_dry} or more, or ${th.recent_rain_mm} mm or more of that precipitation`, `dry: soil water under ${th.s_dry} and less than ${th.recent_rain_mm} mm of that precipitation`, `frozen: at or below ${th.s_thaw_c} °C through the window`],
   ];
   return [el("section", { class: "card" }, el("h2", {}, "How the draft table is made"),
-    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. The Midwest areas are placeholders until their flight plans arrive. The best wind direction of an area is the one that crosses the flux lines of its flight plan at a right angle, all lines taken together by length, unless a flight scientist sets another. The limits can differ from area to area. Wind speed, gusts and turning are shown as numbers without a judgement. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. Its precipitation is what NOAA's radar and gauge analysis (MRMS) measured before the model run, starting " + th.s_precip_lookback_h + " hours before 1 pm on Day 1, plus everything the model forecasts from the run to 1 pm on the day. The period therefore grows by a day from one forecast day to the next. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
+    el("p", { class: "sub" }, "Thresholds are starting proposals to tune with the flight scientists. The Midwest areas are placeholders until their flight plans arrive. The best wind direction of an area is the one that crosses the flux lines of its flight plan at a right angle, all lines taken together by length, unless a flight scientist sets another. Areas without a flight plan use an estimate: the direction, with its opposite, that the daytime wind of 2017 to 2026 was closest to most often at two airports in the area, in spring for the Midwest and in late winter for Virginia. In the California areas the same method lands 16 to 20° from the directions of their flight plans. The limits can differ from area to area. Wind speed, gusts and turning are shown as numbers without a judgement. T is a number with no judgement. S is favorable when the soil is thawing or moist, which should mean more nitrogen emission; this is a first guess. Its precipitation is what NOAA's radar and gauge analysis (MRMS) measured before the model run, starting " + th.s_precip_lookback_h + " hours before 1 pm on Day 1, plus everything the model forecasts from the run to 1 pm on the day. The period therefore grows by a day from one forecast day to the next. The headline for each day counts P, C and W only. Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent; the table does not yet tell them apart."),
     el("div", { class: "scroll" }, el("table", { class: "plain" }, el("thead", {}, el("tr", {}, ["Column", "Measured in the flight window", "Favorable", "Marginal", "Unfavorable"].map((h) => el("th", {}, h)))), el("tbody", {}, rule.map((r) => el("tr", {}, r.map((c) => el("td", {}, c)))))))),
   el("section", { class: "card" }, el("h2", {}, "Model runs on this page"),
     el("p", { class: "sub" }, "Day 1 combines HRRR and RRFS with REFS ensemble probabilities. Days 2 and 3 use RRFS. Days 4 and 5 use the vote of the global models."),

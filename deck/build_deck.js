@@ -45,9 +45,9 @@ function windCell(W, soft, extra = {}, sep = "\n") {
 const deg3 = (v) => String(Math.round(v) % 360).padStart(3, "0") + "°";
 // one sentence on how the wind column is coloured, area by area
 function windWords(dom) {
-  const has = dom.areas.filter((t) => t.wind), none = dom.areas.filter((t) => !t.wind);
+  const has = dom.areas.filter((t) => t.wind), none = dom.areas.filter((t) => !t.wind), est = has.filter((t) => t.wind.estimate);
   const best = (t) => t.wind.best.map((b) => `${compass(b)} ${deg3(b)}`).join(" or ");
-  return (has.length ? `W is colored by direction: green within ${has[0].wind.good_within}° of the best one, red more than ${has[0].wind.poor_beyond}° off. Best from ${has.map((t) => `${best(t)} for ${t.key}${t.wind.good_within !== has[0].wind.good_within || t.wind.poor_beyond !== has[0].wind.poor_beyond ? ` (${t.wind.good_within}° and ${t.wind.poor_beyond}°)` : ""}`).join(", ")}.` : "")
+  return (has.length ? `W is colored by direction: green within ${has[0].wind.good_within}° of the best one, red more than ${has[0].wind.poor_beyond}° off. Best from ${has.map((t) => `${best(t)} for ${t.key}${t.wind.good_within !== has[0].wind.good_within || t.wind.poor_beyond !== has[0].wind.poor_beyond ? ` (${t.wind.good_within}° and ${t.wind.poor_beyond}°)` : ""}`).join(", ")}${est.length ? ` (${est.length === has.length ? "" : est.map((t) => t.key).join(", ") + ": "}estimated from the usual daytime wind)` : ""}.` : "")
     + (none.length ? `${has.length ? " " : ""}W has no color${has.length ? ` for ${none.map((t) => t.key).join(", ")}` : ""} until a flight plan or a best direction is set.` : "");
 }
 
@@ -438,7 +438,7 @@ const sides = {
     "Day 1 uses HRRR and RRFS together, with REFS ensemble probabilities. Days 2 and 3 use RRFS, with REFS through 60 hours.",
     "Days 4 and 5 use the vote of GFS, ECMWF IFS, ECMWF AIFS and AIGFS at 0.25 degrees, drawn lighter.",
     "Precipitation is the model total of rain, snow, sleet and freezing rain as liquid equivalent. The table does not yet tell them apart.",
-    "The best wind direction crosses the flux lines of an area's flight plan at a right angle. The Midwest areas are placeholders until their plans arrive.",
+    "The best wind direction crosses the flux lines of an area's flight plan at a right angle. Areas without a plan use an estimate from their usual daytime wind. The Midwest areas are placeholders until their plans arrive.",
     "The fair-weather cumulus flag is a first guess: low cloud between 8 and 55 percent with bases near the boundary-layer top and no precipitation.",
   ]);
   card(MX + colw + 0.5, "Current conditions and icing", [

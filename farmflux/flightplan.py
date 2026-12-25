@@ -22,6 +22,9 @@ a few plain rules, and each use of one is written down in ``Plan.remarks``:
   faster (up to 3,000) when the plan leaves less time, or the rate written in the notes.
 * When a leg has over two minutes more than its distance needs at 210 knots, the extra time is spent at the waypoint
   it leads to: a low approach, a spiral, or a delay.
+
+Where a workbook leaves a question open, ``PLAN_GUESSES`` in config.py can hold an educated guess for that version of
+the plan. A guess that was used is written down in ``Plan.guesses`` and shown on the page as an estimate.
 """
 from __future__ import annotations
 
@@ -34,7 +37,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .config import DOMAINS, WIND_RULES, Area, WindRule
+from .config import DOMAINS, PLAN_GUESSES, WIND_ESTIMATES, WIND_RULES, Area, PlanGuess, WindRule
 
 FOLDER = Path(__file__).resolve().parent.parent / "flightplans"
 NAME = re.compile(r"^(?:FF[ _]+)?(?P<name>.+?)[ _]+v(?P<v>\d+)$", re.I)
@@ -86,6 +89,7 @@ class Plan:
     waypoints: dict = field(default_factory=dict)       # name -> (longitude, latitude)
     legs: list[Leg] = field(default_factory=list)
     remarks: list[str] = field(default_factory=list)
+    guesses: list[str] = field(default_factory=list)     # educated guesses that changed the times of the workbook
 
     @property
     def key(self) -> str:
@@ -220,7 +224,35 @@ def _waypoint(a, b, c) -> bool:
     return isinstance(a, str) and number(b) and number(c) and 10 < b < 75 and -180 < c < -30
 
 
-def read(path: Path) -> Plan:
+def _at_speed(rows: list[dict], knots: float) -> bool:
+    """Time every leg between the transits by its distance at one speed. Later rows move along. True when used."""
+    late = 0.0
+    for i in range(1, len(rows)):
+        a, b = rows[i - 1], rows[i]
+        span = b["t"] + late - a["t"]
+        if b["nm"] > 0.1 and 1 < i < len(rows) - 1 and a["code"] != "PD":
+            late += b["nm"] / knots * 60 - span
+        b["t"] += late
+    return abs(late) > 0.01
+
+
+def _drop_waits(rows: list[dict], names: tuple[str, ...], knots: float) -> bool:
+    """Take the unexplained spare minutes at these waypoints out of the plan. Later rows move along. True when used."""
+    early = 0.0
+    for i in range(1, len(rows)):
+        a, b = rows[i - 1], rows[i]
+        b["t"] -= early
+        need = b["nm"] / knots * 60
+        spare = b["t"] - a["t"] - need
+        stays = i + 1 < len(rows) and rows[i + 1]["name"] == b["name"]     # a spiral or altitude change explains it
+        if b["name"] in names and b["nm"] > 0.1 and spare > EXTRA_MIN and not b["code"] and not stays:
+            b["t"] -= spare
+            early += spare
+    return early > 0
+
+
+def read(path: Path, guess: PlanGuess | None = None) -> Plan:
+    """The plan in one workbook. ``guess`` replaces the entry of PLAN_GUESSES for it, if there is one."""
     import openpyxl
 
     m = NAME.match(path.stem)
@@ -291,6 +323,15 @@ def read(path: Path) -> Plan:
         if moved > 0.1 and rows[i]["t"] - rows[i - 1]["t"] < 0.05:      # the table rounds a short hop to 0 minutes
             room = (rows[i + 1]["t"] - rows[i]["t"]) / 2 if i + 1 < len(rows) else 1.0
             rows[i]["t"] += min(moved / 300 * 60, max(room, 0.1))
+    guess = guess or PLAN_GUESSES.get(f"{plan.name} v{plan.version}")
+    cruise = guess.knots if guess and guess.knots else CRUISE_KT
+    if guess:
+        before = rows[-1]["t"]
+        used = [bool(guess.knots) and _at_speed(rows, guess.knots), _drop_waits(rows, guess.no_wait, cruise)]
+        if any(used):
+            longer = rows[-1]["t"] - before
+            plan.guesses.append(f"{guess.why}. The whole flight is {abs(longer):.0f} minutes "
+                                f"{'longer' if longer > 0 else 'shorter'} than in the workbook")
 
     # legs
     spare = 0.0
@@ -303,7 +344,7 @@ def read(path: Path) -> Plan:
         m = re.search(r"(\d[\d,]*)\s*(?:'|ft)\s*/\s*min", b["note"])
         t0, t1 = a["t"] - spare, b["t"]
         spare = 0.0
-        need = nm / CRUISE_KT * 60
+        need = nm / cruise * 60
         move = 0.0 if nm <= 0.1 else (need if span - need > EXTRA_MIN and i < len(rows) - 1 and b["code"] not in ("PD", "ABL") else span)
         extra = t1 - t0 - move if nm > 0.1 else 0.0
         if extra > EXTRA_MIN:
@@ -352,8 +393,8 @@ def load_all(folder: Path = FOLDER) -> list[Plan]:
 
 
 def wind_rules(plans: list[Plan] | None = None) -> dict[str, WindRule]:
-    """Best wind directions per area key: config.py first, then the area's own flight plan."""
-    out = {}
+    """Best wind directions per area key: WIND_RULES first, then the area's own flight plan, then WIND_ESTIMATES."""
+    out = dict(WIND_ESTIMATES)
     for p in load_all() if plans is None else plans:
         _, area = p.region()
         rule = p.wind_rule()
@@ -373,6 +414,8 @@ def main() -> int:
             nm = distance_nm(p.waypoints[l.a], p.waypoints[l.b])
             print(f"  {l.t0:6.1f} {l.t1:6.1f}  {l.a:>8} > {l.b:<8} {nm:5.0f} NM  move {l.move:4.1f}  "
                   f"{l.level0[0]:6.0f} > {l.level1[0]:6.0f} {l.code:3} {l.rate:5.0f} ft/min {'FLUX' if l.flux else ''}")
+        for r in p.guesses:
+            print("  ? educated guess:", r)
         for r in p.remarks:
             print("  *", r)
     return 0
